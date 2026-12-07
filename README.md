@@ -1,0 +1,66 @@
+# Delure
+
+Interný systém, ktorý spája technikov, administratívu a financie. Bez cenových ponúk, bez zákaziek a bez servisu kódu.
+
+## Čo aplikácia vie
+
+- **Kanban**: Nové, Rozpracované, Čaká na druhú stranu, Na schválenie, Hotové. Karty sa presúvajú ťahaním. Každá karta ukazuje, kto úlohu zadal a u koho je teraz „loptička“, aj koľko dní už čaká. Štítky, priorita, termín, odhad hodín, kontrolný zoznam, komentáre s označením `@meno`, prílohy, dôverné úlohy.
+- **Kalendár**: mesiac a týždeň. Dovolenky, PN, školenia, výjazdy, pohovory, porady. Termíny úloh sa zobrazujú automaticky.
+- **Chat**: kanály podľa oddelení a priame správy.
+- **Žiadosti so schvaľovaním**: dovolenka, voľno, vybavenie, školenie, preplatenie nákladov, nový zamestnanec, ukončenie pomeru. Žiadosť sa objaví aj na kanbane. Po schválení dovolenky pribudne udalosť v kalendári, po schválení nákladu pribudne položka vo financiách.
+- **Hodiny**: kto na čom koľko pracoval, výkaz za mesiac, prehľad s grafmi, export do CSV.
+- **Financie**: príjmy a náklady, faktúry na úhradu, rozpočet po kategóriách, grafy a **finančný hárok** po mesiacoch (export do CSV).
+- **Výplaty**: príprava výplat za mesiac z odpracovaných hodín a hodinovej sadzby, schválenie a označenie ako vyplatené, grafy, celková cena práce. Zamestnanec vidí len svoje vyplatené výplaty.
+- **Zamestnanci (HR)**: karty zamestnancov, zmluvy a súbory, školenia s upozornením na koniec platnosti, kandidáti.
+- **Dokumenty**: verzie, viditeľnosť podľa oddelenia.
+- **Oznámenia** v aplikácii (zvonček), vyhľadávanie, história zmien.
+
+## Roly a oprávnenia
+
+| Rola | Čo môže |
+|---|---|
+| Servisný admin | všetko, vytvára administrátorov aj používateľov, nedá sa ho zbaviť |
+| Administrátor | všetko okrem správy iných administrátorov, vytvára bežných používateľov |
+| Používateľ | podľa oddelenia (Technik, Administratíva, Financie, Vedenie) a individuálnych oprávnení |
+
+Oprávnenia (financie, výplaty, HR údaje, dokumenty, schvaľovanie, hodiny všetkých, správa používateľov, história) sa nastavujú každému zvlášť v **Používatelia**.
+
+## Spustenie na počítači
+
+```powershell
+npm install
+npm run build
+npm start
+```
+
+Otvorte http://localhost:3000. Pri prvom spustení sa vytvorí servisný admin: meno `servisadmin`, heslo z premennej `ADMIN_PASSWORD`. Ak ju nenastavíte, vygeneruje sa náhodné a vypíše sa v konzole.
+
+Ukážkové dáta a ukážkových používateľov nahráte spustením s `SEED_DEMO=1` (len na vyskúšanie, používatelia `eva`, `marek`, `jana`, `peter`, `tomas`, heslo `demo12345`).
+
+Vývoj: `npm run dev` (server) a `npm run dev:client` (Vite na porte 5173).
+
+## Nasadenie na Railway
+
+Aplikácia používa SQLite (vstavané `node:sqlite`, žiadna externá databáza) a všetko ukladá do `/data`.
+
+1. Nahrajte projekt na GitHub (bez priečinkov `node_modules`, `dist` a `data`, sú v `.gitignore`).
+2. V Railway: **New Project → Deploy from GitHub repo** a vyberte repozitár. Build (`npm run build`), štart (`npm start`) a kontrola `/api/health` sú v `railway.json`.
+3. V službe otvorte **Settings → Volumes → Add Volume** s **Mount path `/data`**. Bez Volume by sa databáza aj súbory pri každom nasadení stratili.
+4. V **Variables** nastavte:
+
+| Premenná | Hodnota |
+|---|---|
+| `JWT_SECRET` | dlhý náhodný reťazec |
+| `ADMIN_USERNAME` | napr. `servisadmin` |
+| `ADMIN_PASSWORD` | vaše silné heslo pre prvé prihlásenie |
+
+   `DATA_DIR` ani `COOKIE_SECURE` netreba, na Railway sa nastavia samy (`/data`, zabezpečené cookie). Ak `ADMIN_PASSWORD` vynecháte, vygeneruje sa náhodné heslo a vypíše sa do logov pri prvom štarte.
+5. **Settings → Networking → Generate Domain**.
+6. Prihláste sa ako servisný admin, zmeňte si heslo v **Môj profil** a vytvorte administrátorov a používateľov.
+
+Dôležité: používajte jednu inštanciu služby (SQLite sa nezdieľa medzi viacerými kontajnermi). Zálohujte Volume, napr. cez Railway backups alebo kópiu súboru `/data/spojka.db` a priečinka `/data/files`.
+
+## Poznámky
+
+- Výplaty a odvody sú informatívne. Daň a odvody musí vypočítať účtovník alebo mzdový softvér. Sadzba odvodov zamestnávateľa sa dá upraviť v časti Výplaty.
+- Prihlásenie je chránené obmedzením pokusov a cookie `httpOnly`.

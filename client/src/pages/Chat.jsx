@@ -1,0 +1,150 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { api } from '../api.js';
+import { useApp, useLoad, Avatar, Modal, Field, DeptTag, fmtDate, pad } from '../ui.jsx';
+
+const timeOf = (s) => { const d = new Date(s); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+
+function NewChannel({ onClose, onDone }) {
+  const { depts, toast } = useApp();
+  const [name, setName] = useState('');
+  const [sel, setSel] = useState([]);
+  const save = async () => {
+    try { await api('/channels', { method: 'POST', body: { name, depts: sel } }); onDone(); onClose(); } catch (e) { toast(e.message, 'err'); }
+  };
+  return (
+    <Modal title="Nový kanál" onClose={onClose} footer={<><button className="btn ghost" onClick={onClose}>Zrušiť</button><button className="btn" onClick={save} disabled={!name.trim()}>Vytvoriť kanál</button></>}>
+      <Field label="Názov"><input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Napr. Dovolenky leto" /></Field>
+      <div className="perm-list">
+        <b style={{ fontSize: 13 }}>Kto ho uvidí</b>
+        <span className="muted" style={{ fontSize: 13 }}>Ak nič nevyberiete, kanál uvidia všetci. Administrátori vidia vždy všetky kanály.</span>
+        {Object.entries(depts).map(([k, v]) => (
+          <label key={k}><input type="checkbox" checked={sel.includes(k)} onChange={() => setSel(sel.includes(k) ? sel.filter((x) => x !== k) : [...sel, k])} /> {v}</label>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+
+export default function Chat() {
+  const { me, team, teamById, route, go, toast, poll, doPoll } = useApp();
+  const [chs, , reloadChs] = useLoad(() => api('/channels'), [poll.chat], 15000);
+  const [active, setActive] = useState(route.query.ch ? Number(route.query.ch) : null);
+  const [msgs, setMsgs] = useState([]);
+  const [text, setText] = useState('');
+  const [newDm, setNewDm] = useState(false);
+  const [newCh, setNewCh] = useState(false);
+  const box = useRef(null);
+  const lastId = useRef(0);
+  const stick = useRef(true);
+
+  const channels = chs?.channels || [];
+  useEffect(() => { if (!active && channels.length && window.innerWidth > 760) setActive(channels.find((c) => c.kind === 'channel')?.id || channels[0].id); }, [channels.length]); // eslint-disable-line
+  useEffect(() => { if (route.query.ch) setActive(Number(route.query.ch)); }, [route.query.ch]);
+
+  useEffect(() => {
+    if (!active) return undefined;
+    let alive = true; lastId.current = 0; setMsgs([]); stick.current = true;
+    const load = async () => {
+      try {
+        const d = await api(`/channels/${active}/messages${lastId.current ? `?after=${lastId.current}` : ''}`);
+        if (!alive || !d.messages.length) return;
+        lastId.current = d.messages[d.messages.length - 1].id;
+        setMsgs((m) => { const seen = new Set(m.map((x) => x.id)); return [...m, ...d.messages.filter((x) => !seen.has(x.id))]; });
+        reloadChs(); doPoll();
+      } catch { /* ďalší pokus */ }
+    };
+    load();
+    const id = setInterval(() => !document.hidden && load(), 4000);
+    return () => { alive = false; clearInterval(id); };
+  }, [active]); // eslint-disable-line
+
+  useEffect(() => { if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight; }, [msgs]);
+
+  const send = async () => {
+    const body = text.trim();
+    if (!body) return;
+    setText('');
+    try {
+      const { message } = await api(`/channels/${active}/messages`, { method: 'POST', body: { body } });
+      lastId.current = message.id; stick.current = true;
+      setMsgs((m) => [...m, message]);
+      reloadChs();
+    } catch (e) { toast(e.message, 'err'); setText(body); }
+  };
+  const startDm = async (uid) => {
+    try { const { id } = await api('/channels/dm', { method: 'POST', body: { user_id: Number(uid) } }); setNewDm(false); await reloadChs(); setActive(id); } catch (e) { toast(e.message, 'err'); }
+  };
+
+  const cur = channels.find((c) => c.id === active);
+  const rooms = channels.filter((c) => c.kind === 'channel');
+  const dms = channels.filter((c) => c.kind === 'dm');
+  const Item = ({ c }) => (
+    <button className={`chat-item ${c.id === active ? 'on' : ''}`} onClick={() => { setActive(c.id); go('/chat'); }}>
+      {c.kind === 'dm' ? <Avatar user={teamById[c.peer]} size={30} /> : <span className="avatar" style={{ width: 30, height: 30, background: '#3b3f46' }}>#</span>}
+      <span className="txt"><b>{c.name}</b><span>{c.last ? `${c.last.user_name.split(' ')[0]}: ${c.last.body}` : 'Zatiaľ bez správ'}</span></span>
+      {c.unread > 0 && <span className="badge">{c.unread}</span>}
+    </button>
+  );
+  let lastDay = '';
+
+  return (
+    <div className={`chat ${active ? 'has-open' : ''}`}>
+      <aside className="chat-list">
+        <div className="row" style={{ justifyContent: 'space-between', padding: '0 4px 6px' }}>
+          <b style={{ fontFamily: 'var(--font-head)', fontSize: 19 }}>Chat</b>
+          {me.perms.manageUsers && <button className="btn ghost small" onClick={() => setNewCh(true)}>Nový kanál</button>}
+        </div>
+        <h4>Kanály</h4>
+        {rooms.map((c) => <Item key={c.id} c={c} />)}
+        <h4 style={{ display: 'flex', justifyContent: 'space-between' }}>Priame správy <button className="icon-btn" aria-label="Nová priama správa" onClick={() => setNewDm(true)} style={{ padding: 0 }}>＋</button></h4>
+        {dms.length === 0 && <p className="muted" style={{ fontSize: 13, padding: '0 10px' }}>Napíšte kolegovi priamo cez tlačidlo +.</p>}
+        {dms.map((c) => <Item key={c.id} c={c} />)}
+      </aside>
+      <section className="chat-pane">
+        {cur ? (
+          <>
+            <div className="chat-title">
+              <button className="icon-btn chat-back" onClick={() => setActive(null)} aria-label="Späť na zoznam">‹</button>
+              <h2>{cur.kind === 'dm' ? cur.name : `# ${cur.name}`}</h2>
+              {cur.kind === 'channel' && <span className="muted">{cur.depts.length ? 'Viditeľné pre vybrané oddelenia' : 'Všetci'}</span>}
+              {cur.kind === 'dm' && teamById[cur.peer] && <DeptTag dept={teamById[cur.peer].dept} />}
+            </div>
+            <div className="msgs" ref={box} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
+              {msgs.length === 0 && <p className="muted">Zatiaľ tu nikto nič nenapísal. Začnite vy.</p>}
+              {msgs.map((m) => {
+                const day = m.created_at.slice(0, 10);
+                const sep = day !== lastDay ? <div className="day-sep" key={`d${m.id}`}>{fmtDate(day)}</div> : null;
+                lastDay = day;
+                const u = teamById[m.user_id];
+                return (
+                  <React.Fragment key={m.id}>
+                    {sep}
+                    <div className="msg">
+                      <Avatar user={u} size={32} />
+                      <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small><div>{m.body.split(/(@[a-z0-9._-]+)/gi).map((p, i) => (p.startsWith('@') ? <span className="mention" key={i}>{p}</span> : p))}</div></div>
+                    </div>
+                  </React.Fragment>
+                );
+              })}
+            </div>
+            <div className="composer">
+              <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Napíšte správu. Enter odošle, Shift+Enter nový riadok." rows={1}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} aria-label="Správa" />
+              <button className="btn" onClick={send} disabled={!text.trim()}>Odoslať</button>
+            </div>
+          </>
+        ) : <div className="empty" style={{ margin: 'auto' }}><strong>Vyberte kanál</strong><p>Alebo napíšte kolegovi priamo.</p></div>}
+      </section>
+      {newDm && (
+        <Modal title="Nová priama správa" onClose={() => setNewDm(false)}>
+          <ul className="list">
+            {team.filter((u) => u.active && u.id !== me.id).map((u) => (
+              <li key={u.id}><Avatar user={u} /><button className="link" onClick={() => startDm(u.id)}><b>{u.name}</b> <span className="muted">{u.title}</span></button><DeptTag dept={u.dept} /></li>
+            ))}
+          </ul>
+        </Modal>
+      )}
+      {newCh && <NewChannel onClose={() => setNewCh(false)} onDone={reloadChs} />}
+    </div>
+  );
+}
