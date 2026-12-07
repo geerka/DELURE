@@ -22,6 +22,7 @@ export const PERMISSIONS = {
   manageUsers: 'Spravuje používateľov',
   activity: 'Vidí históriu zmien',
   techApp: 'Má prístup do technického systému (odkaz)',
+  configApp: 'Má prístup ku konfigurátoru cenových ponúk (odkaz)',
 };
 
 const ALL = Object.fromEntries(Object.keys(PERMISSIONS).map((k) => [k, true]));
@@ -32,6 +33,7 @@ export function defaultPerms(role, dept) {
   if (role === 'admin') return { ...ALL };
   const p = { ...NONE };
   if (dept === 'technik') p.techApp = true;
+  if (dept === 'administrativa' || dept === 'financie') p.configApp = true;
   if (dept === 'administrativa') Object.assign(p, { people: true, peopleEdit: true, documents: true, approve: true, hoursAll: true });
   if (dept === 'financie') Object.assign(p, { finance: true, financeEdit: true, payroll: true, approve: true, hoursAll: true });
   if (dept === 'vedenie') Object.assign(p, ALL, { manageUsers: false });

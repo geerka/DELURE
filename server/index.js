@@ -25,6 +25,7 @@ if (process.env.SEED_DEMO === '1') seedDemo();
 
 // ───────────────────────── pomocné funkcie ─────────────────────────
 const TECH_URL = process.env.TECH_URL || 'https://web-production-b8312dd8.up.railway.app';
+const CONFIG_URL = process.env.CONFIG_URL || 'https://konfigurator-production-68273403.up.railway.app/';
 const today = () => new Date().toISOString().slice(0, 10);
 const jp = (s, d) => { try { return JSON.parse(s); } catch { return d; } };
 const num = (v, d = 0) => (v === '' || v == null || Number.isNaN(Number(v)) ? d : Number(v));
@@ -134,6 +135,7 @@ app.get('/api/bootstrap', (req, res) => {
     depts: DEPTS,
     permissionLabels: PERMISSIONS,
     techUrl: req.user.perms.techApp ? TECH_URL : null,
+    configUrl: req.user.perms.configApp ? CONFIG_URL : null,
   });
 });
 
