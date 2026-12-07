@@ -33,6 +33,7 @@ const ICONS = {
   bell: 'M6 16V11a6 6 0 1112 0v5l2 2H4zM10 21h4',
   menu: 'M4 6h16M4 12h16M4 18h16',
   out: 'M10 4H5v16h5M15 8l4 4-4 4M19 12H9',
+  link: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5',
 };
 export const Icon = ({ name }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -203,6 +204,8 @@ export default function App() {
     p.payroll && { to: '/payroll', icon: 'wallet', label: 'Výplaty' },
     { to: '/people', icon: 'people', label: p.people ? 'Zamestnanci' : 'Tím' },
     { to: '/documents', icon: 'doc', label: 'Dokumenty' },
+    boot.techUrl && { group: 'Technické oddelenie' },
+    boot.techUrl && { href: boot.techUrl, icon: 'link', label: 'Technický systém' },
     (p.manageUsers || p.activity) && { group: 'Správa' },
     p.manageUsers && { to: '/users', icon: 'gear', label: 'Používatelia' },
     p.activity && { to: '/activity', icon: 'log', label: 'História zmien' },
@@ -234,7 +237,11 @@ export default function App() {
           <div className="brand"><span className="mark"><i /><i /></span> Delure</div>
           {nav.map((n, i) => n.group
             ? <div className="nav-group" key={i}>{n.group}</div>
-            : (
+            : n.href ? (
+              <a key={n.href} href={n.href} target="_blank" rel="noopener noreferrer" className="nav" title="Otvorí sa v novom okne">
+                <Icon name={n.icon} /> {n.label}
+              </a>
+            ) : (
               <a key={n.to} href={`#${n.to}`} className={`nav ${route.path === n.to ? 'on' : ''}`} aria-current={route.path === n.to ? 'page' : undefined}>
                 <Icon name={n.icon} /> {n.label}
                 {n.badge > 0 && <span className="badge" title={n.badgeTitle}>{n.badge}</span>}
