@@ -273,6 +273,7 @@ if (!hasCol('messages', 'audio_peaks')) {
   sqlite.exec('ALTER TABLE messages ADD COLUMN audio_peaks TEXT');
   sqlite.exec("ALTER TABLE messages ADD COLUMN transcript_state TEXT NOT NULL DEFAULT 'none'");
 }
+if (!hasCol('messages', 'edited_at')) sqlite.exec('ALTER TABLE messages ADD COLUMN edited_at TEXT');
 if (!hasCol('messages', 'reply_to')) sqlite.exec('ALTER TABLE messages ADD COLUMN reply_to INTEGER');
 if (!hasCol('messages', 'deleted')) sqlite.exec('ALTER TABLE messages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0');
 if (!hasCol('messages', 'important')) sqlite.exec('ALTER TABLE messages ADD COLUMN important INTEGER NOT NULL DEFAULT 0');

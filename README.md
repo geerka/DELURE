@@ -70,7 +70,7 @@ Ak sa používateľ na oznámenie v aplikácii nepozrie do 30 minút (`DIGEST_MI
 - **Kedy čo príde:** v profile si každý vyberie pre každú kategóriu (úlohy, komentáre, zmienky, priame správy, žiadosti, termíny, kalendár…) jednu z možností: **hneď**, **v 30-minútovom súhrne** alebo **len v aplikácii**.
 - **Nastavenie pre iných:** servisný admin to vie nastaviť aj ostatným (**Používatelia → upraviť človeka → Upozornenia**) a môže nastavenie **zamknúť**, aby si ho človek nemohol zmeniť.
 - **Dôležité správy:** v chate napíšte `/dôležité text`. Príjemcom príde upozornenie **hneď** (aj e-mail a push), v aplikácii červený pruh.
-- **Odpovede a mazanie:** na mobile a tablete podržte prst na správe a ukáže sa menu (Odpovedať, Kopírovať text, Odstrániť); na počítači stačí nabehnúť myšou alebo kliknúť pravým tlačidlom. Pri správe sa po nabehnutí myšou ukáže ↩ **Odpovedať** (na svoju aj cudziu; citácia sa zobrazí nad správou a kliknutím na ňu sa skočí na pôvodnú). Vlastnú správu možno **zmazať do 5 minút** od odoslania, všetkým sa zobrazí „Správa bola zmazaná“.
+- **Odpovede a mazanie:** na mobile a tablete podržte prst na správe a ukáže sa menu (Odpovedať, Kopírovať text, Odstrániť); na počítači stačí nabehnúť myšou alebo kliknúť pravým tlačidlom. Pri správe sa po nabehnutí myšou ukáže ↩ **Odpovedať** (na svoju aj cudziu; citácia sa zobrazí nad správou a kliknutím na ňu sa skočí na pôvodnú). Vlastnú správu možno do 5 minút od odoslania **upraviť** (ukáže sa „upravené“) alebo **zmazať**, všetkým sa zobrazí „Správa bola zmazaná“.
 - **Doručené a prečítané:** pri správach je ✓ odoslané, ✓✓ doručené, modré ✓✓ prečítané; v skupine je vidno, kto správu prečítal.
 
 ## Súbory v chate a osobný cloud

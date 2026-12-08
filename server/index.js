@@ -701,7 +701,8 @@ app.get('/api/channels/:id/messages', (req, res) => {
   const deleted = all('SELECT id FROM (SELECT id, deleted FROM messages WHERE channel_id = ? ORDER BY id DESC LIMIT 100) WHERE deleted = 1', [c.id]).map((x) => x.id);
   const voices = all('SELECT id, transcript, audio_file, transcript_state FROM (SELECT id, transcript, audio_file, audio_secs, transcript_state FROM messages WHERE channel_id = ? ORDER BY id DESC LIMIT 100) WHERE audio_secs IS NOT NULL', [c.id])
     .map((v) => ({ id: v.id, transcript: v.transcript || '', expired: !v.audio_file, state: v.transcript_state }));
-  res.json({ messages: expandAttachments(rows), recipients: receiptsOf(c, req.user.id), deleted, voices, typing: typingIn(c.id, req.user.id), transcribe: !!transcriber() });
+  const edited = all('SELECT id, body, edited_at FROM (SELECT id, body, edited_at, deleted FROM messages WHERE channel_id = ? ORDER BY id DESC LIMIT 100) WHERE edited_at IS NOT NULL AND deleted = 0', [c.id]);
+  res.json({ messages: expandAttachments(rows), recipients: receiptsOf(c, req.user.id), deleted, voices, edited, typing: typingIn(c.id, req.user.id), transcribe: !!transcriber() });
 });
 // ───────── indikátor písania ─────────
 const typingMap = new Map(); // channelId -> Map(userId -> { ts, kind })
@@ -822,6 +823,19 @@ setInterval(purgeVoice, 10 * 60 * 1000).unref();
 purgeVoice();
 run("UPDATE messages SET transcript_state = 'failed' WHERE transcript_state = 'pending'");
 
+app.patch('/api/channels/:id/messages/:mid', (req, res) => {
+  const c = get('SELECT * FROM channels WHERE id = ?', [req.params.id]);
+  if (!c || !channelVisible(req.user, c)) return bad(res, 'Kanál neexistuje.', 404);
+  const m = get('SELECT * FROM messages WHERE id = ? AND channel_id = ?', [req.params.mid, c.id]);
+  if (!m || m.deleted) return bad(res, 'Správa neexistuje.', 404);
+  if (m.user_id !== req.user.id) return bad(res, 'Upraviť môžete len vlastnú správu.', 403);
+  if (m.audio_secs != null) return bad(res, 'Hlasovú správu sa upraviť nedá.');
+  if (Date.now() - new Date(m.created_at).getTime() > 5 * 60 * 1000) return bad(res, 'Správu je možné upraviť len do 5 minút od odoslania.', 403);
+  const body = String(req.body.body || '').trim().slice(0, 4000);
+  if (!body && !jp(m.attachments, []).length) return bad(res, 'Správa nemôže byť prázdna.');
+  if (body !== m.body) run('UPDATE messages SET body = ?, edited_at = ? WHERE id = ?', [body, now(), m.id]);
+  res.json({ message: expandAttachments([get('SELECT * FROM messages WHERE id = ?', [m.id])])[0] });
+});
 app.delete('/api/channels/:id/messages/:mid', (req, res) => {
   const c = get('SELECT * FROM channels WHERE id = ?', [req.params.id]);
   if (!c || !channelVisible(req.user, c)) return bad(res, 'Kanál neexistuje.', 404);

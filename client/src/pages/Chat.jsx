@@ -296,6 +296,7 @@ export default function Chat() {
   const [replyTo, setReplyTo] = useState(null);
   const [typing, setTyping] = useState([]);
   const [menu, setMenu] = useState(null);
+  const [editing, setEditing] = useState(null);
   const press = useRef({});
   const lastTyping = useRef(0);
   const [voiceSending, setVoiceSending] = useState(false);
@@ -324,6 +325,8 @@ export default function Chat() {
         canServerRef.current = !!d.transcribe; setCanServer(!!d.transcribe);
         if (d.voices?.length) setMsgs((m) => (m.some((x) => x.voice && d.voices.some((v) => v.id === x.id && (v.transcript !== x.voice.transcript || v.expired !== x.voice.expired || v.state !== x.voice.state)))
           ? m.map((x) => { const v = x.voice && d.voices.find((y) => y.id === x.id); return v ? { ...x, voice: { ...x.voice, transcript: v.transcript, expired: v.expired, state: v.state } } : x; }) : m));
+        if (d.edited?.length) setMsgs((m) => (m.some((x) => d.edited.some((e) => e.id === x.id && (e.body !== x.body || e.edited_at !== x.edited_at)))
+          ? m.map((x) => { const e = d.edited.find((y) => y.id === x.id); return e ? { ...x, body: e.body, edited_at: e.edited_at } : x; }) : m));
         if (d.deleted?.length) setMsgs((m) => (m.some((x) => d.deleted.includes(x.id) && !x.deleted) ? m.map((x) => (d.deleted.includes(x.id) ? { ...x, deleted: 1, body: '', files: [], important: 0, reply: null } : x)) : m));
         if (!d.messages.length) return;
         lastId.current = d.messages[d.messages.length - 1].id;
@@ -337,7 +340,7 @@ export default function Chat() {
   }, [active]); // eslint-disable-line
 
   useEffect(() => { const id = setInterval(() => setTick((t) => t + 1), 15000); return () => clearInterval(id); }, []);
-  useEffect(() => { setReplyTo(null); }, [active]);
+  useEffect(() => { setReplyTo(null); setEditing(null); }, [active]);
   useEffect(() => { if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight; }, [msgs]);
 
   const addFiles = (list) => {
@@ -375,6 +378,18 @@ export default function Chat() {
   }, [recorder.on]); // eslint-disable-line
   const parsed = parseImportant(text);
   const send = async () => {
+    if (editing) {
+      const nb = text.trim();
+      if (!nb && !editing.files?.length) return;
+      setSending(true);
+      try {
+        const { message } = await api(`/channels/${active}/messages/${editing.id}`, { method: 'PATCH', body: { body: nb } });
+        setMsgs((l) => l.map((x) => (x.id === message.id ? { ...x, body: message.body, edited_at: message.edited_at } : x)));
+        setEditing(null); setText(''); reloadChs();
+      } catch (e) { toast(e.message, 'err'); }
+      setSending(false);
+      return;
+    }
     const body = parsed.body.trim();
     if ((!body && !pending.length) || sending) return;
     if (parsed.important && !body && !pending.length) return;
@@ -424,6 +439,8 @@ export default function Chat() {
     const t = m.body || m.voice?.transcript || '';
     try { await navigator.clipboard.writeText(t); toast('Skopírované.'); } catch { toast('Kopírovanie sa nepodarilo.', 'err'); }
   };
+  const canEdit = (m) => m.user_id === me.id && !m.voice && !m.deleted && Date.now() - new Date(m.created_at).getTime() < 300000;
+  const startEdit = (m) => { setEditing(m); setReplyTo(null); setText(m.body || ''); setTimeout(() => ta.current?.focus(), 0); };
   const startReply = (m) => { setReplyTo(m); setTimeout(() => ta.current?.focus(), 0); };
   const remove = async (m) => {
     if (!window.confirm('Zmazať túto správu pre všetkých?')) return;
@@ -435,7 +452,7 @@ export default function Chat() {
   };
   const jumpTo = (id) => { const el = box.current?.querySelector(`[data-mid="${id}"]`); if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1400); } };
   const snippet = (r) => (r.deleted ? 'Správa bola zmazaná' : r.body || (r.voice ? '🎙 Hlasová správa' : r.files ? '📎 Súbor' : ''));
-  const showMenu = /^\/[^\s]*$/.test(text) && norm('/dolezite').startsWith(norm(text)) ;
+  const showMenu = !editing && /^\/[^\s]*$/.test(text) && norm('/dolezite').startsWith(norm(text)) ;
   const applyCmd = () => setText('/dôležité ');
   const cur = channels.find((c) => c.id === active);
   const rooms = channels.filter((c) => c.kind === 'channel');
@@ -487,9 +504,10 @@ export default function Chat() {
                     <div className={`msg ${m.important ? 'important' : ''} ${m.deleted ? 'gone' : ''} ${menu?.id === m.id ? 'picked' : ''}`} data-mid={m.id} {...(m.deleted ? {} : pressProps(m))}>
                       <Avatar user={u} size={32} />
                       {m.deleted ? <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small><div className="muted"><i>Správa bola zmazaná</i></div></div> : (<>
-                      <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small>{m.reply && <button className="reply-quote" onClick={() => jumpTo(m.reply.id)}><b>{teamById[m.reply.user_id]?.name || 'Používateľ'}</b><span>{snippet(m.reply)}</span></button>}{m.important ? <span className="imp-tag">Dôležité</span> : null}{m.body && <div>{m.body.split(/(@[a-z0-9._-]+)/gi).map((p, i) => (p.startsWith('@') ? <span className="mention" key={i}>{p}</span> : p))}</div>}{m.voice && <VoiceMsg m={m} mine={m.user_id === me.id} canServer={canServer} />}{m.files?.length > 0 && <div className="msg-files">{m.files.map((f) => <FileView key={f.id} f={f} />)}</div>}{m.user_id === me.id && <Receipt m={m} recips={recips} teamById={teamById} group={cur.kind === 'channel'} />}</div>
+                      <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small>{m.edited_at && <small className="edited">upravené</small>}{m.reply && <button className="reply-quote" onClick={() => jumpTo(m.reply.id)}><b>{teamById[m.reply.user_id]?.name || 'Používateľ'}</b><span>{snippet(m.reply)}</span></button>}{m.important ? <span className="imp-tag">Dôležité</span> : null}{m.body && <div>{m.body.split(/(@[a-z0-9._-]+)/gi).map((p, i) => (p.startsWith('@') ? <span className="mention" key={i}>{p}</span> : p))}</div>}{m.voice && <VoiceMsg m={m} mine={m.user_id === me.id} canServer={canServer} />}{m.files?.length > 0 && <div className="msg-files">{m.files.map((f) => <FileView key={f.id} f={f} />)}</div>}{m.user_id === me.id && <Receipt m={m} recips={recips} teamById={teamById} group={cur.kind === 'channel'} />}</div>
                       <div className="msg-actions">
                         <button className="icon-btn" title="Odpovedať" aria-label="Odpovedať na správu" onClick={() => startReply(m)}>↩</button>
+                        {canEdit(m) && <button className="icon-btn" title="Upraviť (do 5 minút od odoslania)" aria-label="Upraviť správu" onClick={() => startEdit(m)}>✎</button>}
                         {m.user_id === me.id && Date.now() - new Date(m.created_at).getTime() < 300000 && <button className="icon-btn" title="Zmazať (do 5 minút od odoslania)" aria-label="Zmazať správu" onClick={() => remove(m)}>🗑</button>}
                       </div></>)}
                     </div>
@@ -507,6 +525,12 @@ export default function Chat() {
                       : <button className="icon-btn" style={{ padding: 2 }} aria-label={`Odstrániť ${x.file.name}`} onClick={() => setPending(pending.filter((y) => y.key !== x.key))}>✕</button>}
                   </span>
                 ))}
+              </div>
+            )}
+            {editing && (
+              <div className="reply-bar">
+                <span className="t"><b>Úprava správy</b><span>{editing.body}</span></span>
+                <button className="icon-btn" aria-label="Zrušiť úpravu" onClick={() => { setEditing(null); setText(''); }}>✕</button>
               </div>
             )}
             {replyTo && (
@@ -538,17 +562,18 @@ export default function Chat() {
                     </button>
                   </div>
                 )}
-                {parsed.important && <div className="imp-hint">Dôležitá správa: príjemcovia dostanú upozornenie okamžite. <button className="link-btn" onClick={() => setText(parsed.body)}>Zrušiť</button></div>}
+                {!editing && parsed.important && <div className="imp-hint">Dôležitá správa: príjemcovia dostanú upozornenie okamžite. <button className="link-btn" onClick={() => setText(parsed.body)}>Zrušiť</button></div>}
                 <textarea ref={ta} value={text} onChange={(e) => { setText(e.target.value); if (e.target.value.trim()) sendTyping(); }} placeholder="Napíšte správu alebo pripojte súbor. Napíšte / pre príkazy. Enter odošle." rows={1} onPaste={onPaste}
                   onKeyDown={(e) => {
                     if (showMenu && (e.key === 'Tab' || e.key === 'Enter')) { e.preventDefault(); applyCmd(); return; }
                     if (showMenu && e.key === 'Escape') { setText(''); return; }
+                    if (editing && e.key === 'Escape') { setEditing(null); setText(''); return; }
                     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
                   }} aria-label="Správa" />
               </div>
               {!text.trim() && !pending.length && recorder.supported
                 ? <button className="btn mic" onClick={recorder.start} aria-label="Nahrať hlasovú správu" title="Nahrať hlasovú správu">🎙</button>
-                : <button className="btn" onClick={send} disabled={sending || (!text.trim() && !pending.length)}>{sending ? 'Odosielam…' : 'Odoslať'}</button>}
+                : <button className="btn" onClick={send} disabled={sending || (!text.trim() && !pending.length)}>{sending ? 'Odosielam…' : editing ? 'Uložiť' : 'Odoslať'}</button>}
             </div>
             )}
           </>
@@ -559,6 +584,7 @@ export default function Chat() {
           <div className="sheet" role="menu" aria-label="Akcie so správou" onClick={(e) => e.stopPropagation()}>
             <div className="sheet-msg"><b>{teamById[menu.user_id]?.name}</b><span>{menu.body || (menu.voice ? '🎙 Hlasová správa' : '📎 Súbor')}</span></div>
             <button role="menuitem" onClick={() => { startReply(menu); setMenu(null); }}><span className="ic">↩</span>Odpovedať</button>
+            {canEdit(menu) && <button role="menuitem" onClick={() => { startEdit(menu); setMenu(null); }}><span className="ic">✎</span>Upraviť<small>do 5 min od odoslania</small></button>}
             {(menu.body || menu.voice?.transcript) && <button role="menuitem" onClick={() => { copyText(menu); setMenu(null); }}><span className="ic">⧉</span>Kopírovať text</button>}
             {menu.user_id === me.id && Date.now() - new Date(menu.created_at).getTime() < 300000 && <button role="menuitem" className="danger" onClick={() => { const m = menu; setMenu(null); remove(m); }}><span className="ic">🗑</span>Odstrániť<small>do 5 min od odoslania</small></button>}
             <button role="menuitem" className="cancel" onClick={() => setMenu(null)}>Zrušiť</button>
