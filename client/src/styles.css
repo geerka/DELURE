@@ -518,3 +518,7 @@ tfoot td { font-weight: 600; background: var(--ground); border-top: 1px solid va
   .kb-open .composer { padding-bottom: 8px; }
 }
 @media (max-width: 860px) { #root { overflow-y: auto; -webkit-overflow-scrolling: touch; } }
+/* okná a menu sa držia nad klávesnicou (výška = viditeľná plocha) */
+.sheet-back, .scrim, .lightbox { bottom: auto; height: var(--app-h, 100%); }
+.kb-open .sheet-back { padding-bottom: 12px; }
+@media (max-width: 860px) { .toast { bottom: calc(var(--toast-b, 22px)); } }
