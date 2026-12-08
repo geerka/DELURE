@@ -263,6 +263,8 @@ const hasCol = (table, col) => all(`PRAGMA table_info(${table})`).some((c) => c.
 if (!hasCol('notifications', 'digested')) sqlite.exec('ALTER TABLE notifications ADD COLUMN digested INTEGER NOT NULL DEFAULT 0');
 if (!hasCol('users', 'notify_email')) sqlite.exec('ALTER TABLE users ADD COLUMN notify_email INTEGER NOT NULL DEFAULT 1');
 if (!hasCol('messages', 'attachments')) sqlite.exec("ALTER TABLE messages ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'");
+if (!hasCol('messages', 'reply_to')) sqlite.exec('ALTER TABLE messages ADD COLUMN reply_to INTEGER');
+if (!hasCol('messages', 'deleted')) sqlite.exec('ALTER TABLE messages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0');
 if (!hasCol('messages', 'important')) sqlite.exec('ALTER TABLE messages ADD COLUMN important INTEGER NOT NULL DEFAULT 0');
 if (!hasCol('notifications', 'important')) sqlite.exec('ALTER TABLE notifications ADD COLUMN important INTEGER NOT NULL DEFAULT 0');
 if (!hasCol('channel_reads', 'last_delivered')) sqlite.exec('ALTER TABLE channel_reads ADD COLUMN last_delivered INTEGER NOT NULL DEFAULT 0');

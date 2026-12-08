@@ -82,7 +82,9 @@ export default function Chat() {
   const [sending, setSending] = useState(false);
   const [dropping, setDropping] = useState(false);
   const [recips, setRecips] = useState([]);
-  const [cmdIdx, setCmdIdx] = useState(0);
+  const [replyTo, setReplyTo] = useState(null);
+  const [tick, setTick] = useState(0);
+  const ta = useRef(null);
   const fileInput = useRef(null);
   const box = useRef(null);
   const lastId = useRef(0);
@@ -100,6 +102,7 @@ export default function Chat() {
         const d = await api(`/channels/${active}/messages${lastId.current ? `?after=${lastId.current}` : ''}`);
         if (!alive) return;
         if (d.recipients) setRecips(d.recipients);
+        if (d.deleted?.length) setMsgs((m) => (m.some((x) => d.deleted.includes(x.id) && !x.deleted) ? m.map((x) => (d.deleted.includes(x.id) ? { ...x, deleted: 1, body: '', files: [], important: 0, reply: null } : x)) : m));
         if (!d.messages.length) return;
         lastId.current = d.messages[d.messages.length - 1].id;
         setMsgs((m) => { const seen = new Set(m.map((x) => x.id)); return [...m, ...d.messages.filter((x) => !seen.has(x.id))]; });
@@ -111,6 +114,8 @@ export default function Chat() {
     return () => { alive = false; clearInterval(id); };
   }, [active]); // eslint-disable-line
 
+  useEffect(() => { const id = setInterval(() => setTick((t) => t + 1), 15000); return () => clearInterval(id); }, []);
+  useEffect(() => { setReplyTo(null); }, [active]);
   useEffect(() => { if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight; }, [msgs]);
 
   const addFiles = (list) => {
@@ -136,10 +141,10 @@ export default function Chat() {
         const r = await uploadToCloud(item.file, { folder: 'Chat', onProgress: (v) => setPending((p) => p.map((x) => (x.key === item.key ? { ...x, progress: v } : x))) });
         ids.push(r.file.id);
       }
-      const { message } = await api(`/channels/${active}/messages`, { method: 'POST', body: { body, attachments: ids, important: parsed.important } });
+      const { message } = await api(`/channels/${active}/messages`, { method: 'POST', body: { body, attachments: ids, important: parsed.important, reply_to: replyTo?.id } });
       lastId.current = message.id; stick.current = true;
       setMsgs((m) => [...m, message]);
-      setText(''); setPending([]);
+      setText(''); setPending([]); setReplyTo(null);
       reloadChs();
     } catch (e) {
       toast(e.message, 'err');
@@ -152,6 +157,17 @@ export default function Chat() {
     try { const { id } = await api('/channels/dm', { method: 'POST', body: { user_id: Number(uid) } }); setNewDm(false); await reloadChs(); setActive(id); } catch (e) { toast(e.message, 'err'); }
   };
 
+  const startReply = (m) => { setReplyTo(m); setTimeout(() => ta.current?.focus(), 0); };
+  const remove = async (m) => {
+    if (!window.confirm('Zmazať túto správu pre všetkých?')) return;
+    try {
+      await api(`/channels/${active}/messages/${m.id}`, { method: 'DELETE' });
+      setMsgs((l) => l.map((x) => (x.id === m.id ? { ...x, deleted: 1, body: '', files: [], important: 0, reply: null } : x)));
+      reloadChs();
+    } catch (e) { toast(e.message, 'err'); }
+  };
+  const jumpTo = (id) => { const el = box.current?.querySelector(`[data-mid="${id}"]`); if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1400); } };
+  const snippet = (r) => (r.deleted ? 'Správa bola zmazaná' : r.body || (r.files ? '📎 Súbor' : ''));
   const showMenu = /^\/[^\s]*$/.test(text) && norm('/dolezite').startsWith(norm(text)) ;
   const applyCmd = () => setText('/dôležité ');
   const cur = channels.find((c) => c.id === active);
@@ -160,7 +176,7 @@ export default function Chat() {
   const Item = ({ c }) => (
     <button className={`chat-item ${c.id === active ? 'on' : ''}`} onClick={() => { setActive(c.id); go('/chat'); }}>
       {c.kind === 'dm' ? <Avatar user={teamById[c.peer]} size={30} /> : <span className="avatar" style={{ width: 30, height: 30, background: '#3b3f46' }}>#</span>}
-      <span className="txt"><b>{c.name}</b><span>{c.last ? `${c.last.user_name.split(' ')[0]}: ${c.last.body}` : 'Zatiaľ bez správ'}</span></span>
+      <span className="txt"><b>{c.name}</b><span>{c.last ? `${c.last.user_name.split(' ')[0]}: ${c.last.deleted ? 'správa bola zmazaná' : c.last.body || '📎 Súbor'}` : 'Zatiaľ bez správ'}</span></span>
       {c.unread > 0 && <span className="badge">{c.unread}</span>}
     </button>
   );
@@ -201,9 +217,14 @@ export default function Chat() {
                 return (
                   <React.Fragment key={m.id}>
                     {sep}
-                    <div className={`msg ${m.important ? 'important' : ''}`}>
+                    <div className={`msg ${m.important ? 'important' : ''} ${m.deleted ? 'gone' : ''}`} data-mid={m.id}>
                       <Avatar user={u} size={32} />
-                      <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small>{m.important ? <span className="imp-tag">Dôležité</span> : null}{m.body && <div>{m.body.split(/(@[a-z0-9._-]+)/gi).map((p, i) => (p.startsWith('@') ? <span className="mention" key={i}>{p}</span> : p))}</div>}{m.files?.length > 0 && <div className="msg-files">{m.files.map((f) => <FileView key={f.id} f={f} />)}</div>}{m.user_id === me.id && <Receipt m={m} recips={recips} teamById={teamById} group={cur.kind === 'channel'} />}</div>
+                      {m.deleted ? <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small><div className="muted"><i>Správa bola zmazaná</i></div></div> : (<>
+                      <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small>{m.reply && <button className="reply-quote" onClick={() => jumpTo(m.reply.id)}><b>{teamById[m.reply.user_id]?.name || 'Používateľ'}</b><span>{snippet(m.reply)}</span></button>}{m.important ? <span className="imp-tag">Dôležité</span> : null}{m.body && <div>{m.body.split(/(@[a-z0-9._-]+)/gi).map((p, i) => (p.startsWith('@') ? <span className="mention" key={i}>{p}</span> : p))}</div>}{m.files?.length > 0 && <div className="msg-files">{m.files.map((f) => <FileView key={f.id} f={f} />)}</div>}{m.user_id === me.id && <Receipt m={m} recips={recips} teamById={teamById} group={cur.kind === 'channel'} />}</div>
+                      <div className="msg-actions">
+                        <button className="icon-btn" title="Odpovedať" aria-label="Odpovedať na správu" onClick={() => startReply(m)}>↩</button>
+                        {m.user_id === me.id && Date.now() - new Date(m.created_at).getTime() < 300000 && <button className="icon-btn" title="Zmazať (do 5 minút od odoslania)" aria-label="Zmazať správu" onClick={() => remove(m)}>🗑</button>}
+                      </div></>)}
                     </div>
                   </React.Fragment>
                 );
@@ -221,6 +242,12 @@ export default function Chat() {
                 ))}
               </div>
             )}
+            {replyTo && (
+              <div className="reply-bar">
+                <span className="t">Odpoveď pre <b>{teamById[replyTo.user_id]?.name}</b><span>{replyTo.body || (replyTo.files?.length ? '📎 Súbor' : '')}</span></span>
+                <button className="icon-btn" aria-label="Zrušiť odpoveď" onClick={() => setReplyTo(null)}>✕</button>
+              </div>
+            )}
             <div className="composer" style={pending.length ? { borderTop: 0 } : undefined}>
               <input ref={fileInput} type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
               <button className="icon-btn" onClick={() => fileInput.current.click()} aria-label="Pripojiť súbor" title="Pripojiť súbor, PDF alebo fotku" disabled={sending}>📎</button>
@@ -233,7 +260,7 @@ export default function Chat() {
                   </div>
                 )}
                 {parsed.important && <div className="imp-hint">Dôležitá správa: príjemcovia dostanú upozornenie okamžite. <button className="link-btn" onClick={() => setText(parsed.body)}>Zrušiť</button></div>}
-                <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Napíšte správu alebo pripojte súbor. Napíšte / pre príkazy. Enter odošle." rows={1} onPaste={onPaste}
+                <textarea ref={ta} value={text} onChange={(e) => setText(e.target.value)} placeholder="Napíšte správu alebo pripojte súbor. Napíšte / pre príkazy. Enter odošle." rows={1} onPaste={onPaste}
                   onKeyDown={(e) => {
                     if (showMenu && (e.key === 'Tab' || e.key === 'Enter')) { e.preventDefault(); applyCmd(); return; }
                     if (showMenu && e.key === 'Escape') { setText(''); return; }

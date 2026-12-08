@@ -147,7 +147,12 @@ function expandAttachments(rows) {
       return f || { id, name: 'Súbor bol zmazaný', mime: '', size: 0, deleted: true };
     });
     const { attachments, ...rest } = m;
-    return { ...rest, files };
+    let reply = null;
+    if (m.reply_to && !m.deleted) {
+      const r = get('SELECT id, user_id, body, attachments, deleted FROM messages WHERE id = ? AND channel_id = ?', [m.reply_to, m.channel_id]);
+      if (r) reply = { id: r.id, user_id: r.user_id, deleted: !!r.deleted, body: r.deleted ? '' : r.body.slice(0, 140), files: r.deleted ? 0 : jp(r.attachments, []).length };
+    }
+    return { ...rest, files, reply };
   });
 }
 
@@ -677,7 +682,19 @@ app.get('/api/channels/:id/messages', (req, res) => {
   if (rows.length) {
     run('INSERT INTO channel_reads (channel_id, user_id, last_read) VALUES (?,?,?) ON CONFLICT(channel_id, user_id) DO UPDATE SET last_read = MAX(last_read, excluded.last_read)', [c.id, req.user.id, rows[rows.length - 1].id]);
   }
-  res.json({ messages: expandAttachments(rows), recipients: receiptsOf(c, req.user.id) });
+  const deleted = all('SELECT id FROM (SELECT id, deleted FROM messages WHERE channel_id = ? ORDER BY id DESC LIMIT 100) WHERE deleted = 1', [c.id]).map((x) => x.id);
+  res.json({ messages: expandAttachments(rows), recipients: receiptsOf(c, req.user.id), deleted });
+});
+app.delete('/api/channels/:id/messages/:mid', (req, res) => {
+  const c = get('SELECT * FROM channels WHERE id = ?', [req.params.id]);
+  if (!c || !channelVisible(req.user, c)) return bad(res, 'Kanál neexistuje.', 404);
+  const m = get('SELECT * FROM messages WHERE id = ? AND channel_id = ?', [req.params.mid, c.id]);
+  if (!m) return bad(res, 'Správa neexistuje.', 404);
+  if (m.user_id !== req.user.id) return bad(res, 'Zmazať môžete len vlastnú správu.', 403);
+  if (m.deleted) return res.json({ ok: true });
+  if (Date.now() - new Date(m.created_at).getTime() > 5 * 60 * 1000) return bad(res, 'Správu je možné zmazať len do 5 minút od odoslania.', 403);
+  run("UPDATE messages SET deleted = 1, body = '', attachments = '[]', important = 0 WHERE id = ?", [m.id]);
+  res.json({ ok: true });
 });
 app.post('/api/channels/:id/messages', (req, res) => {
   const c = get('SELECT * FROM channels WHERE id = ?', [req.params.id]);
@@ -686,7 +703,8 @@ app.post('/api/channels/:id/messages', (req, res) => {
   const att = [...new Set((req.body.attachments || []).map(Number))].filter((id) => get('SELECT id FROM cloud_files WHERE id = ? AND user_id = ?', [id, req.user.id])).slice(0, 10);
   if (!body && !att.length) return bad(res, 'Napíšte správu alebo pripojte súbor.');
   const important = req.body.important ? 1 : 0;
-  const r = run('INSERT INTO messages (channel_id, user_id, body, attachments, important, created_at) VALUES (?,?,?,?,?,?)', [c.id, req.user.id, body.slice(0, 4000), JSON.stringify(att), important, now()]);
+  const replyTo = req.body.reply_to ? get('SELECT id FROM messages WHERE id = ? AND channel_id = ?', [Number(req.body.reply_to), c.id])?.id || null : null;
+  const r = run('INSERT INTO messages (channel_id, user_id, body, attachments, important, reply_to, created_at) VALUES (?,?,?,?,?,?,?)', [c.id, req.user.id, body.slice(0, 4000), JSON.stringify(att), important, replyTo, now()]);
   run('INSERT INTO channel_reads (channel_id, user_id, last_read) VALUES (?,?,?) ON CONFLICT(channel_id, user_id) DO UPDATE SET last_read = excluded.last_read', [c.id, req.user.id, r.id]);
   if (important) sendImportant(c, req.user, { id: r.id, body });
   if (c.kind === 'dm' && !important) {
