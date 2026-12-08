@@ -193,6 +193,21 @@ export default function App() {
     return () => clearInterval(id);
   }, [boot, doPoll]);
 
+  // Na mobile (hlavne iPhone/iPad) sa výška riadi viditeľnou plochou nad klávesnicou, aby pole na písanie nezakryla.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return undefined;
+    const root = document.documentElement;
+    const upd = () => {
+      root.style.setProperty('--app-h', `${Math.round(vv.height)}px`);
+      root.classList.toggle('kb-open', window.innerHeight - vv.height > 140);
+      if (vv.offsetTop > 0 || window.scrollY > 0) window.scrollTo(0, 0);
+    };
+    upd();
+    vv.addEventListener('resize', upd); vv.addEventListener('scroll', upd);
+    return () => { vv.removeEventListener('resize', upd); vv.removeEventListener('scroll', upd); root.style.removeProperty('--app-h'); root.classList.remove('kb-open'); };
+  }, []);
+
   // Posun prstom z ľavého okraja otvorí menu (namiesto návratu späť v prehliadači), posun doľava ho zavrie.
   const menuRef = useRef(false);
   menuRef.current = menu;

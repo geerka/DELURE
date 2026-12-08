@@ -20,7 +20,7 @@
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
-#root { height: 100dvh; }
+#root { height: var(--app-h, 100dvh); }
 body { overflow-x: hidden; overscroll-behavior-x: none; }
 body {
   margin: 0; background: var(--ground); color: var(--ink);
@@ -512,3 +512,9 @@ tfoot td { font-weight: 600; background: var(--ground); border-top: 1px solid va
 .composer .btn, .composer .icon-btn { height: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; padding-top: 0; padding-bottom: 0; }
 .composer .grow { display: flex; flex-direction: column; justify-content: flex-end; }
 @media (max-width: 760px) { .composer textarea { min-height: 44px; } }
+
+@media (max-width: 860px) {
+  html, body { position: fixed; inset: 0; width: 100%; overflow: hidden; }
+  .kb-open .composer { padding-bottom: 8px; }
+}
+@media (max-width: 860px) { #root { overflow-y: auto; -webkit-overflow-scrolling: touch; } }
