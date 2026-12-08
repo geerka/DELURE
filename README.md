@@ -85,9 +85,12 @@ Ak sa používateľ na oznámenie v aplikácii nepozrie do 30 minút (`DIGEST_MI
 
 - Pod správami sa ukáže „Jana píše…“ alebo „Jana nahráva hlasovú správu…“ (aj v skupinách).
 - **Hlasová správa:** tlačidlo 🎙 vedľa poľa na písanie (zobrazí sa, keď nič nepíšete). Nahrávka môže mať najviac 5 minút. Vyžaduje HTTPS a povolený mikrofón v prehliadači.
-- **Prepis do slovenčiny:** pod správou je odkaz **Prepis**, ktorý ho ukáže alebo skryje. Prepis vzniká dvoma spôsobmi:
-  1. priamo v prehliadači odosielateľa (Chrome, Edge, Safari; jazyk `sk-SK`), bez nastavenia,
-  2. na serveri cez službu Whisper, ak nastavíte `OPENAI_API_KEY` (voliteľne `TRANSCRIBE_MODEL`, predvolene `whisper-1`). Presnejší, má prednosť pred prepisom z prehliadača a funguje aj tam, kde prehliadač prepis nevie.
+- **Vzhľad:** vlnovka ako na Instagrame, tlačidlo prehrať/pauza, čas, rýchlosť 1× / 1,5× / 2× a posun kliknutím do vlnovky. Pri nahrávaní sa vlnovka kreslí naživo.
+- **Prepis do slovenčiny:** tlačidlo **Aa** pri správe ho ukáže alebo skryje (kým sa prepisuje, ukáže sa „Prepisujem…“, pri chybe je „Skúsiť znova“). Najlepšie funguje prepis na serveri cez Whisper. Nastavte jednu z premenných:
+  - `GROQ_API_KEY` (odporúčané: rýchle a so zadarmo úrovňou, model `whisper-large-v3`),
+  - alebo `OPENAI_API_KEY` (`whisper-1`),
+  - voliteľne `TRANSCRIBE_MODEL`; úplne vlastnú službu kompatibilnú s OpenAI cez `TRANSCRIBE_URL` + `TRANSCRIBE_API_KEY`.
+  Bez kľúča sa použije len prepis v prehliadači odosielateľa (Chrome/Edge, nie Safari), ktorý je menej spoľahlivý.
 - **Po 24 hodinách** sa zvuk zmaže (aj zo servera) a ostane len prepis ako text. Hlasové správy sa nezapočítavajú do cloudu.
 
 ## Poznámky

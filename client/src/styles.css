@@ -462,3 +462,25 @@ tfoot td { font-weight: 600; background: var(--ground); border-top: 1px solid va
   .msg { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 }
 @media (min-width: 761px) { .sheet-back { align-items: center; } }
+
+/* hlasové správy – vlnovka ako na Instagrame */
+.voice { margin-top: 4px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-width: 100%; }
+.voice-pill { display: flex; align-items: center; gap: 10px; background: var(--raised); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px 6px 6px; width: min(330px, 100%); }
+.voice-pill.mine { background: var(--ink); border-color: var(--ink); color: #fff; }
+.vp-play { flex: none; width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--ink); color: #fff; font-size: 13px; display: grid; place-items: center; padding: 0 0 0 2px; }
+.voice-pill.mine .vp-play { background: #fff; color: var(--ink); }
+.wave { flex: 1; min-width: 0; height: 30px; display: flex; align-items: center; gap: 2px; cursor: pointer; touch-action: none; }
+.wave i { flex: 1; min-width: 2px; border-radius: 2px; background: currentColor; opacity: .3; }
+.wave i.on { opacity: 1; }
+.vp-time { flex: none; font-size: 12.5px; font-variant-numeric: tabular-nums; min-width: 34px; text-align: right; }
+.vp-rate, .vp-t { flex: none; border: 1px solid currentColor; background: none; color: inherit; border-radius: 999px; font-size: 12px; padding: 2px 8px; opacity: .85; }
+.vp-t.on { background: currentColor; }
+.vp-t.on { color: inherit; }
+.voice-pill .vp-t.on { background: var(--line); color: var(--ink); border-color: var(--line); }
+.err-text { color: var(--danger, #c0392b); }
+.voice-note { font-size: 14px; }
+.voice-note small { display: block; color: var(--muted); margin: 0 !important; }
+.composer.recording { gap: 10px; }
+.rec-wave { height: 32px; display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; }
+.rec-wave i { flex: 1; min-width: 2px; border-radius: 2px; background: var(--danger, #c0392b); transition: height .1s; }
+.btn.send-voice { border-radius: 50%; width: 42px; height: 42px; padding: 0; display: grid; place-items: center; flex: none; }

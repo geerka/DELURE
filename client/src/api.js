@@ -49,13 +49,16 @@ export const fmtSize = (b) => {
   return `${Math.max(1, Math.round(b / 1024))} kB`;
 };
 
-export const sendVoice = async (channelId, blob, { secs, mime, transcript }) => {
-  const r = await fetch(`/api/channels/${channelId}/voice`, {
-    method: 'POST', credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/octet-stream', 'X-Audio-Type': mime, 'X-Audio-Secs': String(secs), 'X-Transcript': encodeURIComponent(transcript || '') },
-    body: blob,
-  });
+export const sendVoice = async (channelId, blob, { secs, mime, peaks }) => {
+  let r;
+  try {
+    r = await fetch(`/api/channels/${channelId}/voice`, {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Audio-Type': mime, 'X-Audio-Secs': String(secs), 'X-Audio-Peaks': (peaks || []).join(',') },
+      body: blob,
+    });
+  } catch (e) { throw new Error('Nepodarilo sa spojiť so serverom. Skontrolujte pripojenie.'); }
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(d.error || 'Odoslanie hlasovej správy zlyhalo.');
+  if (!r.ok) throw new Error(d.error || `Odoslanie hlasovej správy zlyhalo (chyba ${r.status}).`);
   return d;
 };

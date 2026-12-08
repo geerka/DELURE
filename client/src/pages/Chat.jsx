@@ -80,76 +80,174 @@ function Receipt({ m, recips, teamById, group }) {
   );
 }
 
-function VoiceMsg({ m }) {
-  const [show, setShow] = useState(false);
+let nowPlaying = null;
+const RATES = [1, 1.5, 2];
+const fmtSecs = (n) => `${Math.floor(n / 60)}:${String(Math.max(0, Math.floor(n % 60))).padStart(2, '0')}`;
+const FLAT = Array.from({ length: 40 }, (_, i) => 18 + ((i * 37) % 23));
+
+function Wave({ peaks, progress, onSeek }) {
+  const bars = peaks?.length ? peaks : FLAT;
+  const seek = (e) => { const r = e.currentTarget.getBoundingClientRect(); onSeek?.(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width))); };
+  return (
+    <div className="wave" onClick={seek} role="slider" aria-label="Priebeh nahrávky" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}>
+      {bars.map((h, i) => <i key={i} className={i / bars.length < progress ? 'on' : ''} style={{ height: `${Math.max(12, h)}%` }} />)}
+    </div>
+  );
+}
+
+function VoiceMsg({ m, mine, canServer }) {
   const v = m.voice;
-  const dur = `${Math.floor(v.secs / 60)}:${String(v.secs % 60).padStart(2, '0')}`;
+  const [showT, setShowT] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [prog, setProg] = useState(0);
+  const [cur, setCur] = useState(0);
+  const [rate, setRate] = useState(1);
+  const [err, setErr] = useState('');
+  const au = useRef(null);
+  useEffect(() => () => { if (au.current) { au.current.pause(); if (nowPlaying === au.current) nowPlaying = null; } }, []);
+  const getAudio = () => {
+    if (au.current) return au.current;
+    const a = new Audio(`/api/voice/${m.id}`);
+    a.preload = 'auto'; a.playsInline = true;
+    a.ontimeupdate = () => { setCur(a.currentTime); setProg(Math.min(1, a.currentTime / (v.secs || a.duration || 1))); };
+    a.onended = () => { setPlaying(false); setProg(0); setCur(0); a.currentTime = 0; };
+    a.onpause = () => setPlaying(false);
+    a.onplay = () => setPlaying(true);
+    a.onerror = () => { setPlaying(false); setErr('Nahrávku sa nepodarilo prehrať.'); };
+    au.current = a; return a;
+  };
+  const toggle = async () => {
+    const a = getAudio(); setErr('');
+    if (!a.paused) { a.pause(); return; }
+    if (nowPlaying && nowPlaying !== a) nowPlaying.pause();
+    nowPlaying = a; a.playbackRate = rate;
+    try { await a.play(); } catch { setErr('Nahrávku sa nepodarilo prehrať.'); }
+  };
+  const seek = (f) => { const a = getAudio(); try { a.currentTime = f * (v.secs || a.duration || 0); setProg(f); } catch { /* nič */ } };
+  const cycle = () => { const n = RATES[(RATES.indexOf(rate) + 1) % RATES.length]; setRate(n); if (au.current) au.current.playbackRate = n; };
+  const retry = () => api(`/voice/${m.id}/retry`, { method: 'POST' }).catch((e) => setErr(e.message));
+
+  const tState = v.transcript ? 'done' : v.state;
+  const tBox = (
+    <div className="transcript" aria-live="polite">
+      {tState === 'done' ? v.transcript
+        : tState === 'pending' ? <span className="muted">Prepisujem do textu <span className="dots"><i /><i /><i /></span></span>
+        : tState === 'failed' ? <span className="muted">Prepis sa nepodaril. {!v.expired && canServer && <button className="link-btn" onClick={retry}>Skúsiť znova</button>}</span>
+        : <span className="muted">{v.expired ? 'Prepis nie je k dispozícii.' : 'Prepis zatiaľ nie je k dispozícii.'}</span>}
+    </div>
+  );
+
   if (v.expired) {
     return (
       <div className="voice expired">
-        <div className="voice-head"><span>🎙 Hlasová správa · {dur}</span><small>nahrávka sa po 24 hodinách zmazala</small></div>
-        <div className="transcript">{v.transcript || <i className="muted">Prepis nie je k dispozícii.</i>}</div>
+        <div className="voice-note">🎙 Hlasová správa · {fmtSecs(v.secs)} <small>zvuk sa po 24 h zmazal, ostal prepis</small></div>
+        {tBox}
       </div>
     );
   }
   return (
     <div className="voice">
-      <audio controls preload="none" src={`/api/voice/${m.id}`} />
-      <button className="link-btn" onClick={() => setShow(!show)} aria-expanded={show}>{show ? 'Skryť prepis' : 'Prepis'}</button>
-      {show && <div className="transcript">{v.transcript || <i className="muted">Prepis zatiaľ nie je k dispozícii.</i>}</div>}
+      <div className={`voice-pill ${mine ? 'mine' : ''}`}>
+        <button className="vp-play" onClick={toggle} aria-label={playing ? 'Pozastaviť' : 'Prehrať hlasovú správu'}>{playing ? '❚❚' : '▶'}</button>
+        <Wave peaks={v.peaks} progress={prog} onSeek={seek} />
+        <span className="vp-time">{fmtSecs(playing || cur > 0 ? cur : v.secs)}</span>
+        {(playing || cur > 0) && <button className="vp-rate" onClick={cycle} aria-label="Rýchlosť prehrávania">{rate}×</button>}
+        <button className={`vp-t ${showT ? 'on' : ''}`} onClick={() => setShowT(!showT)} aria-expanded={showT} aria-label="Prepis" title="Prepis do textu">Aa</button>
+      </div>
+      {err && <small className="err-text">{err}</small>}
+      {showT && tBox}
     </div>
   );
 }
 
-const useRecorder = ({ onDone, onError, onState }) => {
+const isAppleSafari = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (/^((?!chrome|android|crios|edg).)*safari/i.test(navigator.userAgent));
+
+const useRecorder = ({ onDone, onError, getUseSR }) => {
   const st = useRef({});
   const [secs, setSecs] = useState(0);
   const [on, setOn] = useState(false);
+  const [levels, setLevels] = useState([]);
   const supported = typeof window !== 'undefined' && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined';
   const cleanup = () => {
     const r = st.current;
-    clearInterval(r.timer); r.stream?.getTracks().forEach((t) => t.stop());
+    clearInterval(r.timer); clearInterval(r.lvl);
+    r.stream?.getTracks().forEach((t) => t.stop());
     try { r.sr?.stop(); } catch { /* nič */ }
-    st.current = {}; setOn(false); setSecs(0); onState?.(false);
+    try { r.ctx?.close(); } catch { /* nič */ }
+    st.current = {}; setOn(false); setSecs(0); setLevels([]);
+  };
+  const summarize = (all, n = 48) => {
+    if (!all.length) return [];
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const a = Math.floor((i * all.length) / n); const b = Math.max(a + 1, Math.floor(((i + 1) * all.length) / n));
+      out.push(Math.max(...all.slice(a, b)));
+    }
+    const top = Math.max(...out, 0.05);
+    return out.map((x) => Math.round(Math.max(10, (x / top) * 100)));
   };
   const start = async () => {
+    if (st.current.rec) return;
+    let stream;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-      const mime = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg'].find((t) => MediaRecorder.isTypeSupported?.(t)) || '';
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    } catch (e) {
+      onError(e?.name === 'NotAllowedError' || e?.name === 'SecurityError' ? 'Mikrofón nie je povolený. Povoľte ho v nastaveniach prehliadača pre túto stránku.' : e?.name === 'NotFoundError' ? 'Nenašiel sa žiadny mikrofón.' : `Mikrofón sa nepodarilo spustiť (${e?.name || 'chyba'}).`);
+      return;
+    }
+    try {
+      const mime = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'].find((t) => MediaRecorder.isTypeSupported?.(t)) || '';
       const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-      const r = { stream, rec, chunks: [], text: '', t0: Date.now(), cancelled: false };
+      const r = { stream, rec, chunks: [], text: '', t0: Date.now(), cancelled: false, all: [] };
       st.current = r;
-      rec.ondataavailable = (e) => e.data.size && r.chunks.push(e.data);
+      rec.ondataavailable = (e) => { if (e.data && e.data.size) r.chunks.push(e.data); };
+      rec.onerror = () => { onError('Nahrávanie sa prerušilo.'); r.cancelled = true; cleanup(); };
       rec.onstop = () => {
-        const cancelled = r.cancelled; const text = r.text.trim();
+        const { cancelled } = r; const text = r.text.trim();
         const type = (rec.mimeType || mime || 'audio/webm').split(';')[0];
         const blob = new Blob(r.chunks, { type });
         const s = Math.max(1, Math.round((Date.now() - r.t0) / 1000));
+        const peaks = summarize(r.all);
         cleanup();
-        if (!cancelled && blob.size > 0) onDone(blob, { secs: s, mime: type, transcript: text });
+        if (cancelled) return;
+        if (blob.size < 200) { onError('Nahrávka je prázdna. Skontrolujte mikrofón a skúste znova.'); return; }
+        onDone(blob, { secs: s, mime: type, peaks, text });
       };
-      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (SR) {
-        try {
-          const sr = new SR(); sr.lang = 'sk-SK'; sr.continuous = true; sr.interimResults = false;
-          sr.onresult = (e) => { for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) r.text += `${e.results[i][0].transcript} `; };
-          sr.onend = () => { if (st.current === r && !r.cancelled && r.rec.state === 'recording') { try { sr.start(); } catch { /* nič */ } } };
-          sr.onerror = () => {};
-          sr.start(); r.sr = sr;
-        } catch { /* prepis v prehliadači nie je dostupný */ }
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AC(); const src = ctx.createMediaStreamSource(stream); const an = ctx.createAnalyser(); an.fftSize = 512; src.connect(an);
+        const buf = new Uint8Array(an.fftSize); r.ctx = ctx;
+        r.lvl = setInterval(() => {
+          an.getByteTimeDomainData(buf);
+          let sum = 0; for (let i = 0; i < buf.length; i++) { const x = (buf[i] - 128) / 128; sum += x * x; }
+          const lv = Math.min(1, Math.sqrt(sum / buf.length) * 3.2);
+          r.all.push(lv); setLevels((l) => [...l.slice(-39), lv]);
+        }, 100);
+      } catch { /* bez vizualizácie */ }
+      if (getUseSR() && !isAppleSafari()) {
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (SR) {
+          try {
+            const sr = new SR(); sr.lang = 'sk-SK'; sr.continuous = true; sr.interimResults = false;
+            sr.onresult = (e) => { for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) r.text += `${e.results[i][0].transcript} `; };
+            sr.onend = () => { if (st.current === r && !r.cancelled && rec.state === 'recording') { try { sr.start(); } catch { /* nič */ } } };
+            sr.onerror = () => {};
+            sr.start(); r.sr = sr;
+          } catch { /* prepis v prehliadači nie je dostupný */ }
+        }
       }
-      rec.start(1000);
+      rec.start(500);
       r.timer = setInterval(() => { const s = Math.round((Date.now() - r.t0) / 1000); setSecs(s); if (s >= 300) stop(); }, 250);
-      setOn(true); onState?.(true);
+      setOn(true);
     } catch (e) {
-      cleanup();
-      onError(e?.name === 'NotAllowedError' ? 'Prehliadač nemá povolený mikrofón. Povoľte ho v nastaveniach stránky.' : 'Nahrávanie sa nepodarilo spustiť.');
+      stream.getTracks().forEach((t) => t.stop()); cleanup();
+      onError(`Nahrávanie sa nepodarilo spustiť (${e?.name || 'chyba'}).`);
     }
   };
   const stop = () => { const r = st.current; if (r.rec && r.rec.state !== 'inactive') { try { r.sr?.stop(); } catch { /* nič */ } r.rec.stop(); } };
   const cancel = () => { const r = st.current; if (r.rec) { r.cancelled = true; if (r.rec.state !== 'inactive') r.rec.stop(); else cleanup(); } };
   useEffect(() => () => { const r = st.current; if (r.rec) { r.cancelled = true; try { r.rec.stop(); } catch { /* nič */ } } }, []);
-  return { supported, on, secs, start, stop, cancel };
+  return { supported, on, secs, levels, start, stop, cancel };
 };
 
 const typingLabel = (list, teamById) => {
@@ -201,6 +299,8 @@ export default function Chat() {
   const press = useRef({});
   const lastTyping = useRef(0);
   const [voiceSending, setVoiceSending] = useState(false);
+  const [canServer, setCanServer] = useState(false);
+  const canServerRef = useRef(false);
   const [tick, setTick] = useState(0);
   const ta = useRef(null);
   const fileInput = useRef(null);
@@ -221,8 +321,9 @@ export default function Chat() {
         if (!alive) return;
         if (d.recipients) setRecips(d.recipients);
         setTyping(d.typing || []);
-        if (d.voices?.length) setMsgs((m) => (m.some((x) => x.voice && d.voices.some((v) => v.id === x.id && (v.transcript !== x.voice.transcript || v.expired !== x.voice.expired)))
-          ? m.map((x) => { const v = x.voice && d.voices.find((y) => y.id === x.id); return v ? { ...x, voice: { ...x.voice, transcript: v.transcript, expired: v.expired } } : x; }) : m));
+        canServerRef.current = !!d.transcribe; setCanServer(!!d.transcribe);
+        if (d.voices?.length) setMsgs((m) => (m.some((x) => x.voice && d.voices.some((v) => v.id === x.id && (v.transcript !== x.voice.transcript || v.expired !== x.voice.expired || v.state !== x.voice.state)))
+          ? m.map((x) => { const v = x.voice && d.voices.find((y) => y.id === x.id); return v ? { ...x, voice: { ...x.voice, transcript: v.transcript, expired: v.expired, state: v.state } } : x; }) : m));
         if (d.deleted?.length) setMsgs((m) => (m.some((x) => d.deleted.includes(x.id) && !x.deleted) ? m.map((x) => (d.deleted.includes(x.id) ? { ...x, deleted: 1, body: '', files: [], important: 0, reply: null } : x)) : m));
         if (!d.messages.length) return;
         lastId.current = d.messages[d.messages.length - 1].id;
@@ -249,7 +350,7 @@ export default function Chat() {
     api(`/channels/${active}/typing`, { method: 'POST', body: { kind } }).catch(() => {});
   };
   const recorder = useRecorder({
-    onState: (on) => { if (on) { lastTyping.current = 0; } },
+    getUseSR: () => !canServerRef.current,
     onError: (msg) => toast(msg, 'err'),
     onDone: async (blob, info) => {
       setVoiceSending(true);
@@ -257,6 +358,10 @@ export default function Chat() {
         const { message } = await sendVoice(active, blob, info);
         lastId.current = Math.max(lastId.current, message.id); stick.current = true;
         setMsgs((m) => (m.some((x) => x.id === message.id) ? m : [...m, message]));
+        if (info.text && !canServerRef.current) {
+          api(`/voice/${message.id}/transcript`, { method: 'POST', body: { text: info.text } })
+            .then(() => setMsgs((m) => m.map((x) => (x.id === message.id ? { ...x, voice: { ...x.voice, transcript: info.text, state: 'done' } } : x)))).catch(() => {});
+        }
         reloadChs();
       } catch (e) { toast(e.message, 'err'); }
       setVoiceSending(false);
@@ -338,7 +443,7 @@ export default function Chat() {
   const Item = ({ c }) => (
     <button className={`chat-item ${c.id === active ? 'on' : ''}`} onClick={() => { setActive(c.id); go('/chat'); }}>
       {c.kind === 'dm' ? <Avatar user={teamById[c.peer]} size={30} /> : <span className="avatar" style={{ width: 30, height: 30, background: '#3b3f46' }}>#</span>}
-      <span className="txt"><b>{c.name}</b><span>{c.last ? `${c.last.user_name.split(' ')[0]}: ${c.last.deleted ? 'správa bola zmazaná' : c.last.body || (c.last.audio_secs != null ? '🎙 Hlasová správa' : '📎 Súbor')}` : 'Zatiaľ bez správ'}</span></span>
+      <span className="txt"><b>{c.name}</b><span>{c.last ? `${c.last.user_name.split(' ')[0]}: ${c.last.body}` : 'Zatiaľ bez správ'}</span></span>
       {c.unread > 0 && <span className="badge">{c.unread}</span>}
     </button>
   );
@@ -382,7 +487,7 @@ export default function Chat() {
                     <div className={`msg ${m.important ? 'important' : ''} ${m.deleted ? 'gone' : ''} ${menu?.id === m.id ? 'picked' : ''}`} data-mid={m.id} {...(m.deleted ? {} : pressProps(m))}>
                       <Avatar user={u} size={32} />
                       {m.deleted ? <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small><div className="muted"><i>Správa bola zmazaná</i></div></div> : (<>
-                      <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small>{m.reply && <button className="reply-quote" onClick={() => jumpTo(m.reply.id)}><b>{teamById[m.reply.user_id]?.name || 'Používateľ'}</b><span>{snippet(m.reply)}</span></button>}{m.important ? <span className="imp-tag">Dôležité</span> : null}{m.body && <div>{m.body.split(/(@[a-z0-9._-]+)/gi).map((p, i) => (p.startsWith('@') ? <span className="mention" key={i}>{p}</span> : p))}</div>}{m.voice && <VoiceMsg m={m} />}{m.files?.length > 0 && <div className="msg-files">{m.files.map((f) => <FileView key={f.id} f={f} />)}</div>}{m.user_id === me.id && <Receipt m={m} recips={recips} teamById={teamById} group={cur.kind === 'channel'} />}</div>
+                      <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small>{m.reply && <button className="reply-quote" onClick={() => jumpTo(m.reply.id)}><b>{teamById[m.reply.user_id]?.name || 'Používateľ'}</b><span>{snippet(m.reply)}</span></button>}{m.important ? <span className="imp-tag">Dôležité</span> : null}{m.body && <div>{m.body.split(/(@[a-z0-9._-]+)/gi).map((p, i) => (p.startsWith('@') ? <span className="mention" key={i}>{p}</span> : p))}</div>}{m.voice && <VoiceMsg m={m} mine={m.user_id === me.id} canServer={canServer} />}{m.files?.length > 0 && <div className="msg-files">{m.files.map((f) => <FileView key={f.id} f={f} />)}</div>}{m.user_id === me.id && <Receipt m={m} recips={recips} teamById={teamById} group={cur.kind === 'channel'} />}</div>
                       <div className="msg-actions">
                         <button className="icon-btn" title="Odpovedať" aria-label="Odpovedať na správu" onClick={() => startReply(m)}>↩</button>
                         {m.user_id === me.id && Date.now() - new Date(m.created_at).getTime() < 300000 && <button className="icon-btn" title="Zmazať (do 5 minút od odoslania)" aria-label="Zmazať správu" onClick={() => remove(m)}>🗑</button>}
@@ -417,8 +522,8 @@ export default function Chat() {
                   <button className="icon-btn" onClick={recorder.cancel} aria-label="Zrušiť nahrávanie" title="Zahodiť">🗑</button>
                   <span className="rec-dot" aria-hidden="true" />
                   <span className="rec-time">{Math.floor(recorder.secs / 60)}:{String(recorder.secs % 60).padStart(2, '0')}</span>
-                  <span className="muted grow rec-hint">Nahrávam… (max. 5 min)</span>
-                  <button className="btn" onClick={recorder.stop}>Odoslať</button>
+                  <div className="rec-wave grow" aria-hidden="true">{Array.from({ length: 40 }, (_, i) => { const lv = recorder.levels[recorder.levels.length - 40 + i] ?? 0; return <i key={i} style={{ height: `${Math.max(10, lv * 100)}%` }} />; })}</div>
+                  <button className="btn send-voice" onClick={recorder.stop} aria-label="Odoslať hlasovú správu">➤</button>
                 </>)}
               </div>
             ) : (
