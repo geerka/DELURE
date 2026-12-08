@@ -14,6 +14,7 @@ import Documents from './pages/Documents.jsx';
 import Users from './pages/Users.jsx';
 import Activity from './pages/Activity.jsx';
 import Me from './pages/Me.jsx';
+import Cloud from './pages/Cloud.jsx';
 
 const ICONS = {
   home: 'M3 11l9-8 9 8v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z',
@@ -33,6 +34,7 @@ const ICONS = {
   bell: 'M6 16V11a6 6 0 1112 0v5l2 2H4zM10 21h4',
   menu: 'M4 6h16M4 12h16M4 18h16',
   out: 'M10 4H5v16h5M15 8l4 4-4 4M19 12H9',
+  cloud: 'M7 18a4 4 0 01-.5-7.97A5.5 5.5 0 0117 8.5a4.75 4.75 0 01.5 9.5z',
   link: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5',
 };
 export const Icon = ({ name }) => (
@@ -199,6 +201,7 @@ export default function App() {
     { to: '/chat', icon: 'chat', label: 'Chat', badge: poll.chat },
     { to: '/requests', icon: 'req', label: 'Žiadosti', badge: poll.pending },
     { to: '/hours', icon: 'clock', label: 'Hodiny' },
+    { to: '/cloud', icon: 'cloud', label: 'Môj cloud' },
     { group: 'Financie a ľudia' },
     p.finance && { to: '/finance', icon: 'money', label: 'Financie' },
     p.payroll && { to: '/payroll', icon: 'wallet', label: 'Výplaty' },
@@ -226,6 +229,7 @@ export default function App() {
       case '/users': return p.manageUsers ? <Users /> : <Dashboard />;
       case '/activity': return p.activity ? <Activity /> : <Dashboard />;
       case '/me': return <Me />;
+      case '/cloud': return <Cloud />;
       default: return <Dashboard />;
     }
   })();

@@ -1,4 +1,4 @@
-# Delure
+﻿# Delure
 
 Interný systém, ktorý spája technikov, administratívu a financie. Bez cenových ponúk, bez zákaziek a bez servisu kódu.
 
@@ -68,7 +68,16 @@ Ak sa používateľ na oznámenie v aplikácii nepozrie do 30 minút (`DIGEST_MI
 - **Telefón a počítač (push):** každý používateľ si v **Môj profil → Upozornenia mimo aplikácie** zapne upozornenia na svojom zariadení. Kľúče sa vytvoria samy. Na iPhone treba stránku najprv v Safari pridať na plochu. Vyžaduje HTTPS (Railway ho má).
 - V profile je tlačidlo **Poslať skúšobné oznámenie**.
 
+## Súbory v chate a osobný cloud
+
+- V chate sa dajú posielať súbory, PDF a fotky (tlačidlo 📎, pretiahnutie myšou alebo vloženie zo schránky). Fotky sa zobrazia priamo v konverzácii.
+- Každý používateľ má vlastný **cloud** (**Môj cloud**) s priečinkami. Súbory z chatu sa ukladajú do priečinka Chat a počítajú sa do jeho limitu.
+- **Servisný admin** nastavuje v **Používatelia** predvolený limit v GB aj vlastný limit pre každého človeka. Vidí tam aj využitie.
+- Súbor v cloude vidí len jeho majiteľ a tí, ktorí majú prístup ku konverzácii, v ktorej bol poslaný. Najväčší súbor je 500 MB (`MAX_UPLOAD_MB`). Predvolený limit je 2 GB na človeka.
+- Súbory sú na Volume v `/data/files`. Súčet limitov by nemal presiahnuť veľkosť Volume na Railway.
+
 ## Poznámky
 
 - Výplaty a odvody sú informatívne. Daň a odvody musí vypočítať účtovník alebo mzdový softvér. Sadzba odvodov zamestnávateľa sa dá upraviť v časti Výplaty.
 - Prihlásenie je chránené obmedzením pokusov a cookie `httpOnly`.
+

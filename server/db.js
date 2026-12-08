@@ -262,6 +262,19 @@ sqlite.exec(SCHEMA);
 const hasCol = (table, col) => all(`PRAGMA table_info(${table})`).some((c) => c.name === col);
 if (!hasCol('notifications', 'digested')) sqlite.exec('ALTER TABLE notifications ADD COLUMN digested INTEGER NOT NULL DEFAULT 0');
 if (!hasCol('users', 'notify_email')) sqlite.exec('ALTER TABLE users ADD COLUMN notify_email INTEGER NOT NULL DEFAULT 1');
+if (!hasCol('messages', 'attachments')) sqlite.exec("ALTER TABLE messages ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'");
+if (!hasCol('users', 'quota_mb')) sqlite.exec('ALTER TABLE users ADD COLUMN quota_mb INTEGER');
+sqlite.exec(`CREATE TABLE IF NOT EXISTS cloud_files (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  mime TEXT,
+  size INTEGER NOT NULL,
+  stored TEXT NOT NULL,
+  folder TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+)`);
+sqlite.exec('CREATE INDEX IF NOT EXISTS ix_cloud_user ON cloud_files(user_id)');
 sqlite.exec(`CREATE TABLE IF NOT EXISTS push_subscriptions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL,

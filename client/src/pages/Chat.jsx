@@ -1,6 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { api } from '../api.js';
+import { api, uploadToCloud, fmtSize } from '../api.js';
 import { useApp, useLoad, Avatar, Modal, Field, DeptTag, fmtDate, pad } from '../ui.jsx';
+
+export function FileView({ f }) {
+  const isImg = /^image\/(png|jpe?g|gif|webp)$/.test(f.mime || '');
+  if (f.deleted) return <span className="file-card gone"><span className="ico">?</span><span className="t"><b>Súbor bol zmazaný</b></span></span>;
+  if (isImg) return <a href={`/api/cloud/files/${f.id}`} target="_blank" rel="noreferrer" title={f.name}><img className="msg-img" src={`/api/cloud/files/${f.id}`} alt={f.name} loading="lazy" /></a>;
+  const ext = (f.name.split('.').pop() || '').slice(0, 4).toUpperCase();
+  return (
+    <a className="file-card" href={`/api/cloud/files/${f.id}`} target="_blank" rel="noreferrer" title={f.name}>
+      <span className={`ico ${f.mime === 'application/pdf' ? 'pdf' : ''}`}>{ext || 'SÚB'}</span>
+      <span className="t"><b>{f.name}</b><span>{fmtSize(f.size)}</span></span>
+    </a>
+  );
+}
 
 const timeOf = (s) => { const d = new Date(s); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
@@ -33,6 +46,10 @@ export default function Chat() {
   const [text, setText] = useState('');
   const [newDm, setNewDm] = useState(false);
   const [newCh, setNewCh] = useState(false);
+  const [pending, setPending] = useState([]);
+  const [sending, setSending] = useState(false);
+  const [dropping, setDropping] = useState(false);
+  const fileInput = useRef(null);
   const box = useRef(null);
   const lastId = useRef(0);
   const stick = useRef(true);
@@ -60,17 +77,39 @@ export default function Chat() {
 
   useEffect(() => { if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight; }, [msgs]);
 
+  const addFiles = (list) => {
+    const items = [...list].map((file) => ({ key: `${file.name}-${file.size}-${Math.random()}`, file, progress: 0 }));
+    if (items.length) setPending((p) => [...p, ...items].slice(0, 10));
+  };
   const send = async () => {
     const body = text.trim();
-    if (!body) return;
-    setText('');
+    if ((!body && !pending.length) || sending) return;
+    setSending(true);
+    const ids = [];
     try {
-      const { message } = await api(`/channels/${active}/messages`, { method: 'POST', body: { body } });
+      if (pending.length) {
+        const info = await api('/cloud');
+        const need = pending.reduce((s, x) => s + x.file.size, 0);
+        if (need > info.quota - info.used) throw new Error(`V cloude nemáte dosť miesta (voľných ${fmtSize(Math.max(0, info.quota - info.used))}, súbory majú ${fmtSize(need)}). Zmažte niečo v Mojom cloude alebo požiadajte servisného admina o väčší limit.`);
+        const big = pending.find((x) => x.file.size > info.maxFile);
+        if (big) throw new Error(`Súbor „${big.file.name}“ je väčší ako ${fmtSize(info.maxFile)}.`);
+      }
+      for (const item of pending) {
+        const r = await uploadToCloud(item.file, { folder: 'Chat', onProgress: (v) => setPending((p) => p.map((x) => (x.key === item.key ? { ...x, progress: v } : x))) });
+        ids.push(r.file.id);
+      }
+      const { message } = await api(`/channels/${active}/messages`, { method: 'POST', body: { body, attachments: ids } });
       lastId.current = message.id; stick.current = true;
       setMsgs((m) => [...m, message]);
+      setText(''); setPending([]);
       reloadChs();
-    } catch (e) { toast(e.message, 'err'); setText(body); }
+    } catch (e) {
+      toast(e.message, 'err');
+    }
+    setSending(false);
   };
+  const onDrop = (e) => { e.preventDefault(); setDropping(false); if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files); };
+  const onPaste = (e) => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); addFiles(fs); } };
   const startDm = async (uid) => {
     try { const { id } = await api('/channels/dm', { method: 'POST', body: { user_id: Number(uid) } }); setNewDm(false); await reloadChs(); setActive(id); } catch (e) { toast(e.message, 'err'); }
   };
@@ -100,7 +139,10 @@ export default function Chat() {
         {dms.length === 0 && <p className="muted" style={{ fontSize: 13, padding: '0 10px' }}>Napíšte kolegovi priamo cez tlačidlo +.</p>}
         {dms.map((c) => <Item key={c.id} c={c} />)}
       </aside>
-      <section className="chat-pane">
+      <section className={`chat-pane ${dropping ? 'dropping' : ''}`}
+        onDragOver={(e) => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); setDropping(true); } }}
+        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDropping(false); }}
+        onDrop={onDrop}>
         {cur ? (
           <>
             <div className="chat-title">
@@ -121,16 +163,30 @@ export default function Chat() {
                     {sep}
                     <div className="msg">
                       <Avatar user={u} size={32} />
-                      <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small><div>{m.body.split(/(@[a-z0-9._-]+)/gi).map((p, i) => (p.startsWith('@') ? <span className="mention" key={i}>{p}</span> : p))}</div></div>
+                      <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small>{m.body && <div>{m.body.split(/(@[a-z0-9._-]+)/gi).map((p, i) => (p.startsWith('@') ? <span className="mention" key={i}>{p}</span> : p))}</div>}{m.files?.length > 0 && <div className="msg-files">{m.files.map((f) => <FileView key={f.id} f={f} />)}</div>}</div>
                     </div>
                   </React.Fragment>
                 );
               })}
             </div>
-            <div className="composer">
-              <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Napíšte správu. Enter odošle, Shift+Enter nový riadok." rows={1}
+            {pending.length > 0 && (
+              <div className="attach-row">
+                {pending.map((x) => (
+                  <span className="attach-chip" key={x.key}>
+                    {x.file.type.startsWith('image/') && <img src={URL.createObjectURL(x.file)} alt="" />}
+                    <span className="n">{x.file.name} <span className="muted">{fmtSize(x.file.size)}</span></span>
+                    {sending ? <span className="bar"><i style={{ width: `${Math.round(x.progress * 100)}%` }} /></span>
+                      : <button className="icon-btn" style={{ padding: 2 }} aria-label={`Odstrániť ${x.file.name}`} onClick={() => setPending(pending.filter((y) => y.key !== x.key))}>✕</button>}
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="composer" style={pending.length ? { borderTop: 0 } : undefined}>
+              <input ref={fileInput} type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
+              <button className="icon-btn" onClick={() => fileInput.current.click()} aria-label="Pripojiť súbor" title="Pripojiť súbor, PDF alebo fotku" disabled={sending}>📎</button>
+              <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Napíšte správu alebo pripojte súbor. Enter odošle, Shift+Enter nový riadok." rows={1} onPaste={onPaste}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} aria-label="Správa" />
-              <button className="btn" onClick={send} disabled={!text.trim()}>Odoslať</button>
+              <button className="btn" onClick={send} disabled={sending || (!text.trim() && !pending.length)}>{sending ? 'Odosielam…' : 'Odoslať'}</button>
             </div>
           </>
         ) : <div className="empty" style={{ margin: 'auto' }}><strong>Vyberte kanál</strong><p>Alebo napíšte kolegovi priamo.</p></div>}
