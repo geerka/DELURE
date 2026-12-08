@@ -289,6 +289,10 @@ sqlite.exec(`CREATE TABLE IF NOT EXISTS poll_votes (
   poll_id INTEGER NOT NULL, option_id INTEGER NOT NULL, user_id INTEGER NOT NULL, created_at TEXT NOT NULL,
   PRIMARY KEY (option_id, user_id)
 )`);
+if (!hasCol('messages', 'transcript_err')) {
+  sqlite.exec('ALTER TABLE messages ADD COLUMN transcript_err TEXT');
+  sqlite.exec('ALTER TABLE messages ADD COLUMN transcript_started TEXT');
+}
 if (!hasCol('messages', 'reply_to')) sqlite.exec('ALTER TABLE messages ADD COLUMN reply_to INTEGER');
 if (!hasCol('messages', 'deleted')) sqlite.exec('ALTER TABLE messages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0');
 if (!hasCol('messages', 'important')) sqlite.exec('ALTER TABLE messages ADD COLUMN important INTEGER NOT NULL DEFAULT 0');

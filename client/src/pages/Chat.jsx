@@ -132,7 +132,7 @@ function VoiceMsg({ m, mine, canServer }) {
     <div className="transcript" aria-live="polite">
       {tState === 'done' ? v.transcript
         : tState === 'pending' ? <span className="muted">Prepisujem do textu <span className="dots"><i /><i /><i /></span></span>
-        : tState === 'failed' ? <span className="muted">Prepis sa nepodaril. {!v.expired && canServer && <button className="link-btn" onClick={retry}>Skúsiť znova</button>}</span>
+        : tState === 'failed' ? <span className="muted">Prepis sa nepodaril{v.err ? ` (${v.err})` : ''}. {!v.expired && canServer && <button className="link-btn" onClick={retry}>Skúsiť znova</button>}</span>
         : <span className="muted">{v.expired ? 'Prepis nie je k dispozícii.' : 'Prepis zatiaľ nie je k dispozícii.'}</span>}
     </div>
   );
@@ -420,8 +420,8 @@ export default function Chat() {
         if (d.recipients) setRecips(d.recipients);
         setTyping(d.typing || []);
         canServerRef.current = !!d.transcribe; setCanServer(!!d.transcribe);
-        if (d.voices?.length) setMsgs((m) => (m.some((x) => x.voice && d.voices.some((v) => v.id === x.id && (v.transcript !== x.voice.transcript || v.expired !== x.voice.expired || v.state !== x.voice.state)))
-          ? m.map((x) => { const v = x.voice && d.voices.find((y) => y.id === x.id); return v ? { ...x, voice: { ...x.voice, transcript: v.transcript, expired: v.expired, state: v.state } } : x; }) : m));
+        if (d.voices?.length) setMsgs((m) => (m.some((x) => x.voice && d.voices.some((v) => v.id === x.id && (v.transcript !== x.voice.transcript || v.expired !== x.voice.expired || v.state !== x.voice.state || v.err !== x.voice.err)))
+          ? m.map((x) => { const v = x.voice && d.voices.find((y) => y.id === x.id); return v ? { ...x, voice: { ...x.voice, transcript: v.transcript, expired: v.expired, state: v.state, err: v.err } } : x; }) : m));
         if (d.reacts) setMsgs((m) => { let ch = false; const n = m.map((x) => { const r = d.reacts[x.id] || []; if (JSON.stringify(r) !== JSON.stringify(x.reactions || [])) { ch = true; return { ...x, reactions: r }; } return x; }); return ch ? n : m; });
         if (d.polls) setMsgs((m) => { let ch = false; const n = m.map((x) => { const p = d.polls[x.id]; if (p && JSON.stringify(p) !== JSON.stringify(x.poll)) { ch = true; return { ...x, poll: p }; } return x; }); return ch ? n : m; });
         if (d.edited?.length) setMsgs((m) => (m.some((x) => d.edited.some((e) => e.id === x.id && (e.body !== x.body || e.edited_at !== x.edited_at)))

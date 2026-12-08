@@ -168,8 +168,8 @@ function expandAttachments(rows) {
       const f = get('SELECT id, name, mime, size FROM cloud_files WHERE id = ?', [id]);
       return f || { id, name: 'Súbor bol zmazaný', mime: '', size: 0, deleted: true };
     });
-    const { attachments, audio_file, audio_mime, audio_peaks, transcript_state, ...rest } = m;
-    if (m.audio_secs != null) rest.voice = { secs: m.audio_secs, expired: !audio_file, transcript: m.transcript || '', state: m.transcript_state || 'none', peaks: jp(m.audio_peaks, []) };
+    const { attachments, audio_file, audio_mime, audio_peaks, transcript_state, transcript_err, transcript_started, ...rest } = m;
+    if (m.audio_secs != null) rest.voice = { secs: m.audio_secs, expired: !audio_file, transcript: m.transcript || '', state: m.transcript_state || 'none', err: m.transcript_err || '', peaks: jp(m.audio_peaks, []) };
     let reply = null;
     if (m.reply_to && !m.deleted) {
       const r = get('SELECT id, user_id, body, attachments, deleted, audio_secs FROM messages WHERE id = ? AND channel_id = ?', [m.reply_to, m.channel_id]);
@@ -714,8 +714,9 @@ app.get('/api/channels/:id/messages', (req, res) => {
     run('INSERT INTO channel_reads (channel_id, user_id, last_read) VALUES (?,?,?) ON CONFLICT(channel_id, user_id) DO UPDATE SET last_read = MAX(last_read, excluded.last_read)', [c.id, req.user.id, rows[rows.length - 1].id]);
   }
   const deleted = all('SELECT id FROM (SELECT id, deleted FROM messages WHERE channel_id = ? ORDER BY id DESC LIMIT 100) WHERE deleted = 1', [c.id]).map((x) => x.id);
-  const voices = all('SELECT id, transcript, audio_file, transcript_state FROM (SELECT id, transcript, audio_file, audio_secs, transcript_state FROM messages WHERE channel_id = ? ORDER BY id DESC LIMIT 100) WHERE audio_secs IS NOT NULL', [c.id])
-    .map((v) => ({ id: v.id, transcript: v.transcript || '', expired: !v.audio_file, state: v.transcript_state }));
+  run("UPDATE messages SET transcript_state = 'failed', transcript_err = 'Služba neodpovedala včas.' WHERE transcript_state = 'pending' AND (transcript_started IS NULL OR transcript_started < ?)", [new Date(Date.now() - 90000).toISOString()]);
+  const voices = all('SELECT id, transcript, audio_file, transcript_state, transcript_err FROM (SELECT id, transcript, audio_file, audio_secs, transcript_state, transcript_err FROM messages WHERE channel_id = ? ORDER BY id DESC LIMIT 100) WHERE audio_secs IS NOT NULL', [c.id])
+    .map((v) => ({ id: v.id, transcript: v.transcript || '', expired: !v.audio_file, state: v.transcript_state, err: v.transcript_err || '' }));
   const edited = all('SELECT id, body, edited_at FROM (SELECT id, body, edited_at, deleted FROM messages WHERE channel_id = ? ORDER BY id DESC LIMIT 100) WHERE edited_at IS NOT NULL AND deleted = 0', [c.id]);
   const reacts = {};
   for (const r of all('SELECT message_id, user_id, emoji FROM message_reactions WHERE message_id IN (SELECT id FROM (SELECT id FROM messages WHERE channel_id = ? ORDER BY id DESC LIMIT 100)) ORDER BY created_at', [c.id])) (reacts[r.message_id] ||= []).push({ user_id: r.user_id, emoji: r.emoji });
@@ -759,7 +760,7 @@ async function transcribeServer(msgId) {
   const t = transcriber();
   const m = get('SELECT audio_file, audio_mime FROM messages WHERE id = ? AND deleted = 0', [msgId]);
   if (!t || !m?.audio_file) return;
-  run("UPDATE messages SET transcript_state = 'pending' WHERE id = ?", [msgId]);
+  run("UPDATE messages SET transcript_state = 'pending', transcript_err = NULL, transcript_started = ? WHERE id = ?", [now(), msgId]);
   try {
     const mime = m.audio_mime || 'audio/webm';
     const form = new FormData();
@@ -768,13 +769,17 @@ async function transcribeServer(msgId) {
     form.append('language', 'sk');
     form.append('temperature', '0');
     form.append('prompt', 'Hlasová správa v slovenčine. Dobrý deň, ďakujem, prosím, môžeme sa dohodnúť zajtra.');
-    const r = await fetch(t.url, { method: 'POST', headers: { Authorization: `Bearer ${t.key}` }, body: form, signal: AbortSignal.timeout(90000) });
-    if (!r.ok) throw new Error(`HTTP ${r.status} ${(await r.text()).slice(0, 200)}`);
+    const r = await fetch(t.url, { method: 'POST', headers: { Authorization: `Bearer ${t.key}` }, body: form, signal: AbortSignal.timeout(60000) });
+    if (!r.ok) {
+      const raw = await r.text();
+      let msg = raw; try { msg = JSON.parse(raw)?.error?.message || raw; } catch { /* surový text */ }
+      throw new Error(`HTTP ${r.status}: ${String(msg).slice(0, 160)}`);
+    }
     const text = String((await r.json()).text || '').trim().slice(0, 8000);
-    run("UPDATE messages SET transcript = ?, transcript_state = ? WHERE id = ? AND deleted = 0", [text, text ? 'done' : 'failed', msgId]);
+    run("UPDATE messages SET transcript = ?, transcript_state = ?, transcript_err = ? WHERE id = ? AND deleted = 0", [text, text ? 'done' : 'failed', text ? null : 'Služba vrátila prázdny text (možno tichá nahrávka).', msgId]);
   } catch (e) {
     console.error('[prepis]', e.message);
-    run("UPDATE messages SET transcript_state = 'failed' WHERE id = ? AND transcript_state = 'pending'", [msgId]);
+    run("UPDATE messages SET transcript_state = 'failed', transcript_err = ? WHERE id = ? AND transcript_state = 'pending'", [String(e.name === 'TimeoutError' ? 'Služba neodpovedala včas.' : e.message).slice(0, 200), msgId]);
   }
 }
 app.post('/api/channels/:id/voice', async (req, res) => {
@@ -800,9 +805,9 @@ app.post('/api/channels/:id/voice', async (req, res) => {
   typingMap.get(c.id)?.delete(req.user.id);
   if (c.kind === 'dm') {
     const peer = get('SELECT user_id FROM channel_members WHERE channel_id = ? AND user_id != ?', [c.id, req.user.id])?.user_id;
-    if (peer) notifyDm(peer, req.user.name, c.id, `📊 Anketa: ${question}`);
+    if (peer) notifyDm(peer, req.user.name, c.id, '🎙 Hlasová správa');
   }
-  transcribeServer(r.id);
+  transcribeServer(r.id).catch((e) => console.error('[prepis]', e.message));
   res.json({ message: expandAttachments([get('SELECT * FROM messages WHERE id = ?', [r.id])])[0] });
 });
 // prepis z prehliadača odosielateľa (keď server nemá vlastný prepis)
@@ -818,7 +823,7 @@ app.post('/api/voice/:mid/retry', (req, res) => {
   const c = m && get('SELECT * FROM channels WHERE id = ?', [m.channel_id]);
   if (!m || !c || !channelVisible(req.user, c)) return bad(res, 'Nahrávka už nie je dostupná.', 404);
   if (!transcriber()) return bad(res, 'Prepis na serveri nie je nastavený.');
-  if (m.transcript_state !== 'pending') transcribeServer(m.id);
+  transcribeServer(m.id);
   res.json({ ok: true });
 });
 app.get('/api/voice/:mid', (req, res) => {
@@ -858,7 +863,7 @@ app.post('/api/channels/:id/poll', (req, res) => {
   typingMap.get(c.id)?.delete(req.user.id);
   if (c.kind === 'dm') {
     const peer = get('SELECT user_id FROM channel_members WHERE channel_id = ? AND user_id != ?', [c.id, req.user.id])?.user_id;
-    if (peer) notifyDm(peer, req.user.name, c.id, '🎙 Hlasová správa');
+    if (peer) notifyDm(peer, req.user.name, c.id, `📊 Anketa: ${question}`);
   }
   res.json({ message: expandAttachments([get('SELECT * FROM messages WHERE id = ?', [r.id])])[0] });
 });
@@ -1432,8 +1437,13 @@ if (fs.existsSync(dist)) {
 }
 
 app.use((err, req, res, next) => {
-  console.error(err);
-  res.status(500).json({ error: 'Na serveri nastala chyba. Skúste to znova.' });
+  console.error(`[chyba] ${req.method} ${req.originalUrl}`, err);
+  if (res.headersSent) return next(err);
+  const code = Number(err.status || err.statusCode);
+  const status = code >= 400 && code < 500 ? code : 500;
+  // servisný admin vidí aj technický dôvod, aby sa chyba dala dohľadať
+  const detail = req.user?.role === 'superadmin' ? ` (${req.method} ${req.path}: ${String(err.message || err).slice(0, 160)})` : '';
+  res.status(status).json({ error: `${status === 413 ? 'Požiadavka je príliš veľká.' : 'Na serveri nastala chyba. Skúste to znova.'}${detail}` });
 });
 
 const port = process.env.PORT || 3000;
