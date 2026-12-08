@@ -154,11 +154,12 @@ function expandAttachments(rows) {
       const f = get('SELECT id, name, mime, size FROM cloud_files WHERE id = ?', [id]);
       return f || { id, name: 'Súbor bol zmazaný', mime: '', size: 0, deleted: true };
     });
-    const { attachments, ...rest } = m;
+    const { attachments, audio_file, audio_mime, ...rest } = m;
+    if (m.audio_secs != null) rest.voice = { secs: m.audio_secs, expired: !audio_file, transcript: m.transcript || '' };
     let reply = null;
     if (m.reply_to && !m.deleted) {
-      const r = get('SELECT id, user_id, body, attachments, deleted FROM messages WHERE id = ? AND channel_id = ?', [m.reply_to, m.channel_id]);
-      if (r) reply = { id: r.id, user_id: r.user_id, deleted: !!r.deleted, body: r.deleted ? '' : r.body.slice(0, 140), files: r.deleted ? 0 : jp(r.attachments, []).length };
+      const r = get('SELECT id, user_id, body, attachments, deleted, audio_secs FROM messages WHERE id = ? AND channel_id = ?', [m.reply_to, m.channel_id]);
+      if (r) reply = { id: r.id, user_id: r.user_id, deleted: !!r.deleted, body: r.deleted ? '' : r.body.slice(0, 140), files: r.deleted ? 0 : jp(r.attachments, []).length, voice: !r.deleted && r.audio_secs != null };
     }
     return { ...rest, files, reply };
   });
@@ -698,8 +699,99 @@ app.get('/api/channels/:id/messages', (req, res) => {
     run('INSERT INTO channel_reads (channel_id, user_id, last_read) VALUES (?,?,?) ON CONFLICT(channel_id, user_id) DO UPDATE SET last_read = MAX(last_read, excluded.last_read)', [c.id, req.user.id, rows[rows.length - 1].id]);
   }
   const deleted = all('SELECT id FROM (SELECT id, deleted FROM messages WHERE channel_id = ? ORDER BY id DESC LIMIT 100) WHERE deleted = 1', [c.id]).map((x) => x.id);
-  res.json({ messages: expandAttachments(rows), recipients: receiptsOf(c, req.user.id), deleted });
+  const voices = all('SELECT id, transcript, audio_file FROM (SELECT id, transcript, audio_file, audio_secs FROM messages WHERE channel_id = ? ORDER BY id DESC LIMIT 100) WHERE audio_secs IS NOT NULL', [c.id])
+    .map((v) => ({ id: v.id, transcript: v.transcript || '', expired: !v.audio_file }));
+  res.json({ messages: expandAttachments(rows), recipients: receiptsOf(c, req.user.id), deleted, voices, typing: typingIn(c.id, req.user.id) });
 });
+// ───────── indikátor písania ─────────
+const typingMap = new Map(); // channelId -> Map(userId -> { ts, kind })
+const TYPING_MS = 6000;
+function typingIn(channelId, exceptId) {
+  const m = typingMap.get(channelId);
+  if (!m) return [];
+  const out = [];
+  for (const [uid, t] of m) {
+    if (Date.now() - t.ts > TYPING_MS) { m.delete(uid); continue; }
+    if (uid !== exceptId) out.push({ id: uid, kind: t.kind });
+  }
+  return out;
+}
+app.post('/api/channels/:id/typing', (req, res) => {
+  const c = get('SELECT * FROM channels WHERE id = ?', [req.params.id]);
+  if (!c || !channelVisible(req.user, c)) return bad(res, 'Kanál neexistuje.', 404);
+  if (!typingMap.has(c.id)) typingMap.set(c.id, new Map());
+  if (req.body.stop) typingMap.get(c.id).delete(req.user.id);
+  else typingMap.get(c.id).set(req.user.id, { ts: Date.now(), kind: req.body.kind === 'voice' ? 'voice' : 'text' });
+  res.json({ ok: true });
+});
+
+// ───────── hlasové správy ─────────
+const VOICE_KEEP_MS = 24 * 3600 * 1000;
+const MAX_VOICE_MB = 25;
+const OPENAI_URL = process.env.OPENAI_API_URL || 'https://api.openai.com/v1/audio/transcriptions';
+async function transcribeServer(msgId, file, mime) {
+  const key = process.env.OPENAI_API_KEY || process.env.TRANSCRIBE_API_KEY;
+  if (!key) return;
+  try {
+    const form = new FormData();
+    form.append('file', new Blob([fs.readFileSync(file)], { type: mime }), `hlas.${mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm'}`);
+    form.append('model', process.env.TRANSCRIBE_MODEL || 'whisper-1');
+    form.append('language', 'sk');
+    const r = await fetch(OPENAI_URL, { method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: form });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const t = String((await r.json()).text || '').trim().slice(0, 8000);
+    if (t) run('UPDATE messages SET transcript = ? WHERE id = ? AND deleted = 0', [t, msgId]);
+  } catch (e) { console.error('[prepis]', e.message); }
+}
+app.post('/api/channels/:id/voice', async (req, res) => {
+  const c = get('SELECT * FROM channels WHERE id = ?', [req.params.id]);
+  if (!c || !channelVisible(req.user, c)) return bad(res, 'Kanál neexistuje.', 404);
+  const mime = String(req.headers['x-audio-type'] || 'audio/webm').split(';')[0].slice(0, 60);
+  if (!/^audio\/(webm|ogg|mp4|mpeg|aac|x-m4a|wav)$/.test(mime)) return bad(res, 'Nepodporovaný zvukový formát.');
+  const secs = Math.max(1, Math.min(600, Math.round(Number(req.headers['x-audio-secs']) || 1)));
+  let clientText = '';
+  try { clientText = decodeURIComponent(String(req.headers['x-transcript'] || '')).slice(0, 8000); } catch { /* nič */ }
+  const stored = `voice-${crypto.randomBytes(12).toString('hex')}`;
+  const dest = path.join(FILES_DIR, stored);
+  let size = 0;
+  const limit = MAX_VOICE_MB * 1024 * 1024;
+  const counter = new Transform({ transform(chunk, enc, cb) { size += chunk.length; if (size > limit) return cb(new Error('LIMIT')); cb(null, chunk); } });
+  try { await pipeline(req, counter, fs.createWriteStream(dest)); } catch (e) {
+    fs.rmSync(dest, { force: true });
+    return bad(res, e.message === 'LIMIT' ? 'Hlasová správa je príliš dlhá.' : 'Nahrávanie sa prerušilo.', 413);
+  }
+  if (!size) { fs.rmSync(dest, { force: true }); return bad(res, 'Nahrávka je prázdna.'); }
+  const r = run('INSERT INTO messages (channel_id, user_id, body, attachments, important, audio_file, audio_mime, audio_secs, transcript, created_at) VALUES (?,?,?,?,0,?,?,?,?,?)',
+    [c.id, req.user.id, '', '[]', stored, mime, secs, clientText.trim(), now()]);
+  run('INSERT INTO channel_reads (channel_id, user_id, last_read) VALUES (?,?,?) ON CONFLICT(channel_id, user_id) DO UPDATE SET last_read = excluded.last_read', [c.id, req.user.id, r.id]);
+  typingMap.get(c.id)?.delete(req.user.id);
+  if (c.kind === 'dm') {
+    const peer = get('SELECT user_id FROM channel_members WHERE channel_id = ? AND user_id != ?', [c.id, req.user.id])?.user_id;
+    if (peer) notifyDm(peer, req.user.name, c.id);
+  }
+  transcribeServer(r.id, dest, mime);
+  res.json({ message: expandAttachments([get('SELECT * FROM messages WHERE id = ?', [r.id])])[0] });
+});
+app.get('/api/voice/:mid', (req, res) => {
+  const m = get('SELECT * FROM messages WHERE id = ?', [req.params.mid]);
+  const c = m && get('SELECT * FROM channels WHERE id = ?', [m.channel_id]);
+  if (!m || !c || !channelVisible(req.user, c) || !m.audio_file || m.deleted) return bad(res, 'Nahrávka už nie je dostupná.', 404);
+  res.setHeader('Content-Type', m.audio_mime || 'audio/webm');
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.sendFile(path.resolve(FILES_DIR, m.audio_file), { headers: { 'Content-Type': m.audio_mime || 'audio/webm' } });
+});
+function purgeVoice() {
+  try {
+    const cut = new Date(Date.now() - VOICE_KEEP_MS).toISOString();
+    for (const m of all('SELECT id, audio_file FROM messages WHERE audio_file IS NOT NULL AND created_at < ?', [cut])) {
+      fs.rmSync(path.join(FILES_DIR, m.audio_file), { force: true });
+      run('UPDATE messages SET audio_file = NULL WHERE id = ?', [m.id]);
+    }
+  } catch (e) { console.error('[hlas]', e.message); }
+}
+setInterval(purgeVoice, 10 * 60 * 1000).unref();
+purgeVoice();
+
 app.delete('/api/channels/:id/messages/:mid', (req, res) => {
   const c = get('SELECT * FROM channels WHERE id = ?', [req.params.id]);
   if (!c || !channelVisible(req.user, c)) return bad(res, 'Kanál neexistuje.', 404);
@@ -708,7 +800,8 @@ app.delete('/api/channels/:id/messages/:mid', (req, res) => {
   if (m.user_id !== req.user.id) return bad(res, 'Zmazať môžete len vlastnú správu.', 403);
   if (m.deleted) return res.json({ ok: true });
   if (Date.now() - new Date(m.created_at).getTime() > 5 * 60 * 1000) return bad(res, 'Správu je možné zmazať len do 5 minút od odoslania.', 403);
-  run("UPDATE messages SET deleted = 1, body = '', attachments = '[]', important = 0 WHERE id = ?", [m.id]);
+  if (m.audio_file) fs.rmSync(path.join(FILES_DIR, m.audio_file), { force: true });
+  run("UPDATE messages SET deleted = 1, body = '', attachments = '[]', important = 0, audio_file = NULL, audio_secs = NULL, transcript = NULL WHERE id = ?", [m.id]);
   res.json({ ok: true });
 });
 app.post('/api/channels/:id/messages', (req, res) => {
@@ -717,6 +810,7 @@ app.post('/api/channels/:id/messages', (req, res) => {
   const body = String(req.body.body || '').trim();
   const att = [...new Set((req.body.attachments || []).map(Number))].filter((id) => get('SELECT id FROM cloud_files WHERE id = ? AND user_id = ?', [id, req.user.id])).slice(0, 10);
   if (!body && !att.length) return bad(res, 'Napíšte správu alebo pripojte súbor.');
+  typingMap.get(c.id)?.delete(req.user.id);
   const important = req.body.important ? 1 : 0;
   const replyTo = req.body.reply_to ? get('SELECT id FROM messages WHERE id = ? AND channel_id = ?', [Number(req.body.reply_to), c.id])?.id || null : null;
   const r = run('INSERT INTO messages (channel_id, user_id, body, attachments, important, reply_to, created_at) VALUES (?,?,?,?,?,?,?)', [c.id, req.user.id, body.slice(0, 4000), JSON.stringify(att), important, replyTo, now()]);

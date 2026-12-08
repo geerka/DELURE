@@ -48,3 +48,14 @@ export const fmtSize = (b) => {
   if (b >= 1048576) return `${(b / 1048576).toFixed(b >= 10485760 ? 0 : 1).replace('.', ',')} MB`;
   return `${Math.max(1, Math.round(b / 1024))} kB`;
 };
+
+export const sendVoice = async (channelId, blob, { secs, mime, transcript }) => {
+  const r = await fetch(`/api/channels/${channelId}/voice`, {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/octet-stream', 'X-Audio-Type': mime, 'X-Audio-Secs': String(secs), 'X-Transcript': encodeURIComponent(transcript || '') },
+    body: blob,
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || 'Odoslanie hlasovej správy zlyhalo.');
+  return d;
+};

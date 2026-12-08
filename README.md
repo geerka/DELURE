@@ -81,6 +81,15 @@ Ak sa používateľ na oznámenie v aplikácii nepozrie do 30 minút (`DIGEST_MI
 - Súbor v cloude vidí len jeho majiteľ a tí, ktorí majú prístup ku konverzácii, v ktorej bol poslaný. Najväčší súbor je 500 MB (`MAX_UPLOAD_MB`). Predvolený limit je 2 GB na človeka.
 - Súbory sú na Volume v `/data/files`. Súčet limitov by nemal presiahnuť veľkosť Volume na Railway.
 
+## Indikátor písania a hlasové správy
+
+- Pod správami sa ukáže „Jana píše…“ alebo „Jana nahráva hlasovú správu…“ (aj v skupinách).
+- **Hlasová správa:** tlačidlo 🎙 vedľa poľa na písanie (zobrazí sa, keď nič nepíšete). Nahrávka môže mať najviac 5 minút. Vyžaduje HTTPS a povolený mikrofón v prehliadači.
+- **Prepis do slovenčiny:** pod správou je odkaz **Prepis**, ktorý ho ukáže alebo skryje. Prepis vzniká dvoma spôsobmi:
+  1. priamo v prehliadači odosielateľa (Chrome, Edge, Safari; jazyk `sk-SK`), bez nastavenia,
+  2. na serveri cez službu Whisper, ak nastavíte `OPENAI_API_KEY` (voliteľne `TRANSCRIBE_MODEL`, predvolene `whisper-1`). Presnejší, má prednosť pred prepisom z prehliadača a funguje aj tam, kde prehliadač prepis nevie.
+- **Po 24 hodinách** sa zvuk zmaže (aj zo servera) a ostane len prepis ako text. Hlasové správy sa nezapočítavajú do cloudu.
+
 ## Poznámky
 
 - Výplaty a odvody sú informatívne. Daň a odvody musí vypočítať účtovník alebo mzdový softvér. Sadzba odvodov zamestnávateľa sa dá upraviť v časti Výplaty.
