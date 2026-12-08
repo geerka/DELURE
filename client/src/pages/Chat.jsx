@@ -449,6 +449,13 @@ export default function Chat() {
   }, [text, active]);
   useEffect(() => { if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight; }, [msgs, typing.length, replyTo, editing]);
   useEffect(() => {
+    // keď sa zmení výška okna správ (klávesnica, panel odpovede…), kto bol dole, ostane dole
+    const el = box.current; if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(() => { if (stick.current) toBottom(); });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [active, channels.length]); // eslint-disable-line
+  useEffect(() => {
     const vv = window.visualViewport; if (!vv) return undefined;
     const on = () => { if (stick.current) { toBottom(); setTimeout(toBottom, 120); } };
     vv.addEventListener('resize', on);
@@ -717,7 +724,7 @@ export default function Chat() {
                   </div>
                 )}
                 {!editing && parsed.important && <div className="imp-hint">Dôležitá správa: príjemcovia dostanú upozornenie okamžite. <button className="link-btn" onClick={() => setText(parsed.body)}>Zrušiť</button></div>}
-                <textarea ref={ta} value={text} onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setMi(0); if (e.target.value.trim()) sendTyping(); }} onClick={(e) => setCaret(e.target.selectionStart)} onKeyUp={(e) => { if (e.key.startsWith('Arrow') && !showMention) setCaret(e.target.selectionStart); }} placeholder="Napíšte správu…  (@ označí, / príkazy)" rows={1} onPaste={onPaste}
+                <textarea ref={ta} onFocus={() => { const el = box.current; if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 300) stick.current = true; [60, 200, 450, 800].forEach((t) => setTimeout(() => { if (stick.current) toBottom(); }, t)); }} value={text} onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setMi(0); if (e.target.value.trim()) sendTyping(); }} onClick={(e) => setCaret(e.target.selectionStart)} onKeyUp={(e) => { if (e.key.startsWith('Arrow') && !showMention) setCaret(e.target.selectionStart); }} placeholder="Napíšte správu…  (@ označí, / príkazy)" rows={1} onPaste={onPaste}
                   onKeyDown={(e) => {
                     if (showMention) {
                       if (e.key === 'ArrowDown') { e.preventDefault(); setMi((mi + 1) % mentionList.length); return; }
