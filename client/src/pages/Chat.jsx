@@ -357,6 +357,12 @@ export default function Chat() {
 
   useEffect(() => { const id = setInterval(() => setTick((t) => t + 1), 15000); return () => clearInterval(id); }, []);
   useEffect(() => { setReplyTo(null); setEditing(null); }, [active]);
+  useEffect(() => {
+    const el = ta.current; if (!el) return;
+    el.style.height = 'auto';
+    if (text) el.style.height = `${Math.min(el.scrollHeight + 2, 168)}px`;
+    if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [text, active]);
   useEffect(() => { if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight; }, [msgs, typing.length, replyTo, editing]);
 
   const addFiles = (list) => {

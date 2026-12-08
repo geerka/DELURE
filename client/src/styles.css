@@ -274,7 +274,7 @@ tfoot td { font-weight: 600; background: var(--ground); border-top: 1px solid va
 .msg .b div { white-space: pre-wrap; overflow-wrap: anywhere; }
 .day-sep { text-align: center; color: var(--muted); font-size: 12.5px; margin: 6px 0; }
 .composer { flex: none; display: flex; gap: 8px; padding: 12px 20px 16px; border-top: 1px solid var(--line); align-items: flex-end; }
-.composer textarea { min-height: 40px; max-height: 140px; }
+.composer textarea { min-height: 40px; max-height: 168px; overflow-y: auto; line-height: 1.4; transition: height .08s; }
 @media (max-width: 760px) { .chat-back { display: inline-flex; } .chat { grid-template-columns: 1fr; } .chat.has-open .chat-list { display: none; } .chat:not(.has-open) .chat-pane { display: none; } }
 
 /* ── Grafy ── */
