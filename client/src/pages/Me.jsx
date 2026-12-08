@@ -107,6 +107,24 @@ function Alerts() {
   );
 }
 
+function Writing() {
+  const { toast } = useApp();
+  const [w, setW] = useState(null);
+  useEffect(() => { api('/me/writing').then(setW).catch(() => {}); }, []);
+  if (!w) return null;
+  const toggle = async (v) => { try { setW(await api('/me/writing', { method: 'PUT', body: { autocorrect: v } })); toast(v ? 'Autokorekcia zapnutá' : 'Autokorekcia vypnutá'); } catch (e) { toast(e.message, 'err'); } };
+  return (
+    <section className="panel">
+      <div className="head"><h3>Písanie</h3></div>
+      <label className="check" style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+        <input type="checkbox" checked={w.autocorrect} onChange={(e) => toggle(e.target.checked)} style={{ marginTop: 3 }} />
+        <span><b>Automaticky opraviť pravopis pri odoslaní</b><br /><span className="muted">Pri odoslaní správy v chate sa opravia preklepy a chýbajúca diakritika (po slovensky). Pod správou uvidíte „autokorekcia“ a po rozkliknutí pôvodný text. Správu možno do 5 minút ešte upraviť.</span></span>
+      </label>
+      {!w.available && <p className="muted" style={{ marginTop: 10 }}>Na serveri zatiaľ nie je nastavený kľúč služby (<code>GROQ_API_KEY</code>), preto sa nič neopravuje. Požiadajte servisného admina.</p>}
+    </section>
+  );
+}
+
 export default function Me() {
   const { me, depts, toast, reloadBoot } = useApp();
   const [f, setF] = useState({ name: me.name, phone: me.phone || '', email: me.email || '' });
@@ -142,6 +160,7 @@ export default function Me() {
           </div>
         </section>
         <Alerts />
+        <Writing />
         {pay?.payroll?.length > 0 && (
           <section className="panel" style={{ gridColumn: '1 / -1' }}>
             <div className="head"><h3>Moje výplaty</h3></div>

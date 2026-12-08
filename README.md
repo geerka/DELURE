@@ -74,6 +74,7 @@ Ak sa používateľ na oznámenie v aplikácii nepozrie do 30 minút (`DIGEST_MI
 - **Reakcie:** 👍 a ❤️ na ľubovoľnú správu (hore v menu po podržaní, na počítači tlačidlá pri správe). Pod správou sa ukážu s počtom; ťuknutím na vlastnú reakciu ju zrušíte, a keď idete na druhú, prepne sa. Kto reagoval, vidno po nabehnutí myšou.
 - **Označenie osoby:** po napísaní `@` sa ukáže zoznam ľudí, ktorí daný chat vidia (šípky alebo ťuknutie vyberie). Označený človek dostane oznámenie; ťuknutím na neho (v aplikácii, e-maile aj v push na telefóne) sa otvorí priamo ten chat a skočí sa na správu.
 - **Ankety:** administrátori a servisný admin vytvoria anketu tlačidlom 📊 vedľa spinky (otázka, 2 až 8 možností, voliteľne viac odpovedí). Ostatní hlasujú ťuknutím, vidno percentá a po nabehnutí myšou aj mená. Hlas sa dá zmeniť, admin anketu **ukončí** (a prípadne znovu otvorí).
+- **Autokorekcia:** v **Môj profil → Písanie** si každý zapne automatickú opravu pravopisu pri odoslaní (preklepy, diakritika, slovensky). Vyžaduje `GROQ_API_KEY` (alebo `OPENAI_API_KEY`; model `CORRECT_MODEL`, predvolene `llama-3.3-70b-versatile`). Zmeny čísel, odkazov a @označení sa zahodia, príkazy s `/` sa neopravujú, pri chybe alebo pomalej odpovedi (4,5 s) sa pošle pôvodný text. Odosielateľ vidí pod správou „autokorekcia“ a pôvodný text.
 - **Doručené a prečítané:** pri správach je ✓ odoslané, ✓✓ doručené, modré ✓✓ prečítané; v skupine je vidno, kto správu prečítal.
 
 ## Súbory v chate a osobný cloud

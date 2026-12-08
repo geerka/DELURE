@@ -75,6 +75,36 @@ const usersWith = (perm) => all('SELECT * FROM users WHERE active = 1').map(publ
 const markSeen = (userId, link) => run('UPDATE notifications SET read = 1 WHERE user_id = ? AND read = 0 AND link = ?', [userId, link]);
 
 // Priama správa: jedno oznámenie na rozhovor, ktoré sa priebežne aktualizuje.
+// ───────── autokorekcia pri odoslaní (slovenčina, cez LLM; voliteľné pre každého používateľa) ─────────
+function llmChat() {
+  if (process.env.GROQ_API_KEY) return { url: process.env.GROQ_CHAT_URL || 'https://api.groq.com/openai/v1/chat/completions', key: process.env.GROQ_API_KEY, model: process.env.CORRECT_MODEL || 'llama-3.3-70b-versatile' };
+  if (process.env.OPENAI_API_KEY) return { url: process.env.OPENAI_CHAT_URL || 'https://api.openai.com/v1/chat/completions', key: process.env.OPENAI_API_KEY, model: process.env.CORRECT_MODEL || 'gpt-4o-mini' };
+  return null;
+}
+const sig = (t) => [...(String(t).match(/@[a-z0-9._-]+|https?:\/\/\S+|\d+/gi) || [])].join('|').toLowerCase();
+async function correctText(text) {
+  const cfg = llmChat();
+  if (!cfg || text.length < 4 || text.startsWith('/')) return null;
+  try {
+    const r = await fetch(cfg.url, {
+      method: 'POST', headers: { Authorization: `Bearer ${cfg.key}`, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(4500),
+      body: JSON.stringify({
+        model: cfg.model, temperature: 0, max_tokens: Math.min(2000, text.length * 2 + 50),
+        messages: [
+          { role: 'system', content: 'Si korektor slovenčiny v pracovnom chate. Oprav v správe preklepy, chýbajúcu diakritiku, veľké a malé písmená a zjavné pravopisné chyby. Nemeň význam, slová, tón, hovorové výrazy ani emoji a nič nepridávaj ani nevysvetľuj. Odkazy, @označenia, čísla a nové riadky nechaj tak. Ak je text už v poriadku, vráť ho nezmenený. Vráť výlučne opravený text, bez úvodzoviek.' },
+          { role: 'user', content: text },
+        ],
+      }),
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    let out = String((await r.json()).choices?.[0]?.message?.content || '').trim();
+    out = out.replace(/^["„“]+|["“”]+$/g, '').trim();
+    if (!out || out === text) return null;
+    const ratio = out.length / text.length;
+    if (ratio < 0.7 || ratio > 1.4 || sig(out) !== sig(text)) return null; // model zmenil viac, než smie
+    return out.slice(0, 4000);
+  } catch (e) { console.error('[autokorekcia]', e.message); return null; }
+}
 const clip = (t, n = 90) => { const x = String(t || '').replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 1).trimEnd()}…` : x; };
 function notifyDm(recipientId, senderName, channelId, preview = '') {
   if (isWatching(recipientId, channelId)) return; // práve to číta, správa sa mu zobrazí sama
@@ -168,7 +198,8 @@ function expandAttachments(rows) {
       const f = get('SELECT id, name, mime, size FROM cloud_files WHERE id = ?', [id]);
       return f || { id, name: 'Súbor bol zmazaný', mime: '', size: 0, deleted: true };
     });
-    const { attachments, audio_file, audio_mime, audio_peaks, transcript_state, transcript_err, transcript_started, ...rest } = m;
+    const { attachments, audio_file, audio_mime, audio_peaks, transcript_state, transcript_err, transcript_started, body_orig, ...rest } = m;
+    if (body_orig) { rest.corrected = true; rest.orig = body_orig; }
     if (m.audio_secs != null) rest.voice = { secs: m.audio_secs, expired: !audio_file, transcript: m.transcript || '', state: m.transcript_state || 'none', err: m.transcript_err || '', peaks: jp(m.audio_peaks, []) };
     let reply = null;
     if (m.reply_to && !m.deleted) {
@@ -225,6 +256,12 @@ app.patch('/api/me', (req, res) => {
   run('UPDATE users SET name = COALESCE(?, name), phone = ?, email = ? WHERE id = ?', [name?.trim() || null, phone || null, email || null, req.user.id]);
   res.json({ me: publicUser(get('SELECT * FROM users WHERE id = ?', [req.user.id])) });
 });
+app.get('/api/me/writing', (req, res) => res.json({ autocorrect: !!get('SELECT autocorrect FROM users WHERE id = ?', [req.user.id])?.autocorrect, available: !!llmChat() }));
+app.put('/api/me/writing', (req, res) => {
+  run('UPDATE users SET autocorrect = ? WHERE id = ?', [req.body.autocorrect ? 1 : 0, req.user.id]);
+  res.json({ autocorrect: !!req.body.autocorrect, available: !!llmChat() });
+});
+
 app.post('/api/me/password', (req, res) => {
   const { current, next } = req.body;
   const row = get('SELECT * FROM users WHERE id = ?', [req.user.id]);
@@ -915,7 +952,7 @@ app.patch('/api/channels/:id/messages/:mid', (req, res) => {
   if (Date.now() - new Date(m.created_at).getTime() > 5 * 60 * 1000) return bad(res, 'Správu je možné upraviť len do 5 minút od odoslania.', 403);
   const body = String(req.body.body || '').trim().slice(0, 4000);
   if (!body && !jp(m.attachments, []).length) return bad(res, 'Správa nemôže byť prázdna.');
-  if (body !== m.body) run('UPDATE messages SET body = ?, edited_at = ? WHERE id = ?', [body, now(), m.id]);
+  if (body !== m.body) run('UPDATE messages SET body = ?, edited_at = ?, body_orig = NULL WHERE id = ?', [body, now(), m.id]);
   res.json({ message: expandAttachments([get('SELECT * FROM messages WHERE id = ?', [m.id])])[0] });
 });
 app.delete('/api/channels/:id/messages/:mid', (req, res) => {
@@ -933,16 +970,21 @@ app.delete('/api/channels/:id/messages/:mid', (req, res) => {
   if (pl) { run('DELETE FROM poll_votes WHERE poll_id = ?', [pl.id]); run('DELETE FROM poll_options WHERE poll_id = ?', [pl.id]); run('DELETE FROM polls WHERE id = ?', [pl.id]); }
   res.json({ ok: true });
 });
-app.post('/api/channels/:id/messages', (req, res) => {
+app.post('/api/channels/:id/messages', async (req, res) => {
   const c = get('SELECT * FROM channels WHERE id = ?', [req.params.id]);
   if (!c || !channelVisible(req.user, c)) return bad(res, 'Kanál neexistuje.', 404);
-  const body = String(req.body.body || '').trim();
+  let body = String(req.body.body || '').trim();
+  let bodyOrig = null;
+  if (body && get('SELECT autocorrect FROM users WHERE id = ?', [req.user.id])?.autocorrect) {
+    const fixed = await correctText(body);
+    if (fixed) { bodyOrig = body; body = fixed; }
+  }
   const att = [...new Set((req.body.attachments || []).map(Number))].filter((id) => get('SELECT id FROM cloud_files WHERE id = ? AND user_id = ?', [id, req.user.id])).slice(0, 10);
   if (!body && !att.length) return bad(res, 'Napíšte správu alebo pripojte súbor.');
   typingMap.get(c.id)?.delete(req.user.id);
   const important = req.body.important ? 1 : 0;
   const replyTo = req.body.reply_to ? get('SELECT id FROM messages WHERE id = ? AND channel_id = ?', [Number(req.body.reply_to), c.id])?.id || null : null;
-  const r = run('INSERT INTO messages (channel_id, user_id, body, attachments, important, reply_to, created_at) VALUES (?,?,?,?,?,?,?)', [c.id, req.user.id, body.slice(0, 4000), JSON.stringify(att), important, replyTo, now()]);
+  const r = run('INSERT INTO messages (channel_id, user_id, body, attachments, important, reply_to, body_orig, created_at) VALUES (?,?,?,?,?,?,?,?)', [c.id, req.user.id, body.slice(0, 4000), JSON.stringify(att), important, replyTo, bodyOrig, now()]);
   run('INSERT INTO channel_reads (channel_id, user_id, last_read) VALUES (?,?,?) ON CONFLICT(channel_id, user_id) DO UPDATE SET last_read = excluded.last_read', [c.id, req.user.id, r.id]);
   if (important) sendImportant(c, req.user, { id: r.id, body });
   if (c.kind === 'dm' && !important) {

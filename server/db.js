@@ -293,6 +293,8 @@ if (!hasCol('messages', 'transcript_err')) {
   sqlite.exec('ALTER TABLE messages ADD COLUMN transcript_err TEXT');
   sqlite.exec('ALTER TABLE messages ADD COLUMN transcript_started TEXT');
 }
+if (!hasCol('users', 'autocorrect')) sqlite.exec('ALTER TABLE users ADD COLUMN autocorrect INTEGER NOT NULL DEFAULT 0');
+if (!hasCol('messages', 'body_orig')) sqlite.exec('ALTER TABLE messages ADD COLUMN body_orig TEXT');
 if (!hasCol('messages', 'reply_to')) sqlite.exec('ALTER TABLE messages ADD COLUMN reply_to INTEGER');
 if (!hasCol('messages', 'deleted')) sqlite.exec('ALTER TABLE messages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0');
 if (!hasCol('messages', 'important')) sqlite.exec('ALTER TABLE messages ADD COLUMN important INTEGER NOT NULL DEFAULT 0');
