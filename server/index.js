@@ -37,6 +37,12 @@ const STATUSES = ['new', 'doing', 'waiting', 'review', 'done'];
 const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
 const DEPT_KEYS = Object.keys(DEPTS);
 
+// Kto má práve otvorený a viditeľný ktorý chat (klient ho obnovuje každé 4 s, skrytá karta neobnovuje).
+const watching = new Map();
+const WATCH_MS = 15000;
+const isWatching = (uid, channelId) => { const w = watching.get(uid); return !!w && w.ch === Number(channelId) && Date.now() - w.ts < WATCH_MS; };
+const watchingLink = (uid, link) => { const m = /^#\/chat\?ch=(\d+)/.exec(link || ''); return !!m && isWatching(uid, m[1]); };
+
 // Ak má používateľ pre tento druh oznámenia nastavené „hneď“, pošle sa e-mail a push okamžite.
 function instantMaybe(uid, nid, text, link, nkey, important = 0) {
   try {
@@ -52,10 +58,11 @@ function notify(userIds, text, link, nkey = null, exceptId = null) {
   for (const uid of new Set(userIds)) {
     if (!uid || uid === exceptId) continue;
     let nid = null;
+    const seen = watchingLink(uid, link);
     try {
-      nid = run('INSERT INTO notifications (user_id, text, link, nkey, created_at) VALUES (?,?,?,?,?)', [uid, text, link, nkey, now()]).id;
+      nid = run('INSERT INTO notifications (user_id, text, link, nkey, read, digested, created_at) VALUES (?,?,?,?,?,?,?)', [uid, text, link, nkey, seen ? 1 : 0, seen ? 1 : 0, now()]).id;
     } catch { /* duplicitný nkey – už upozornené */ }
-    if (nid) instantMaybe(uid, nid, text, link, nkey);
+    if (nid && !seen) instantMaybe(uid, nid, text, link, nkey);
   }
 }
 const deptUserIds = (dept, perm) =>
@@ -69,6 +76,7 @@ const markSeen = (userId, link) => run('UPDATE notifications SET read = 1 WHERE 
 
 // Priama správa: jedno oznámenie na rozhovor, ktoré sa priebežne aktualizuje.
 function notifyDm(recipientId, senderName, channelId) {
+  if (isWatching(recipientId, channelId)) return; // práve to číta, správa sa mu zobrazí sama
   const nkey = `dm:${channelId}`;
   const link = `#/chat?ch=${channelId}`;
   const ex = get('SELECT * FROM notifications WHERE user_id = ? AND nkey = ?', [recipientId, nkey]);
@@ -629,9 +637,11 @@ function sendImportant(c, sender, msg) {
   const link = `#/chat?ch=${c.id}`;
   for (const r of recipientsOf(c, sender.id)) {
     let nid = null;
+    const seen = isWatching(r.id, c.id);
     try {
-      nid = run('INSERT INTO notifications (user_id, text, link, nkey, important, created_at) VALUES (?,?,?,?,1,?)', [r.id, `Dôležité od ${sender.name} (${where}): ${preview}`, link, `imp:${msg.id}`, now()]).id;
+      nid = run('INSERT INTO notifications (user_id, text, link, nkey, important, read, digested, created_at) VALUES (?,?,?,?,1,?,?,?)', [r.id, `Dôležité od ${sender.name} (${where}): ${preview}`, link, `imp:${msg.id}`, seen ? 1 : 0, seen ? 1 : 0, now()]).id;
     } catch { /* duplicita */ }
+    if (seen) continue;
     sendImmediate(r, { title: `${title} (${where})`, text: preview, url: `${appUrl()}/${link}`, tag: `delure-important-${msg.id}`, important: true })
       .then((ok) => { if (ok && nid) run('UPDATE notifications SET digested = 1 WHERE id = ?', [nid]); })
       .catch((e) => console.error('[important]', e.message));
@@ -677,6 +687,7 @@ app.post('/api/channels/dm', (req, res) => {
 app.get('/api/channels/:id/messages', (req, res) => {
   const c = get('SELECT * FROM channels WHERE id = ?', [req.params.id]);
   if (!c || !channelVisible(req.user, c)) return bad(res, 'Kanál neexistuje.', 404);
+  watching.set(req.user.id, { ch: c.id, ts: Date.now() });
   const after = num(req.query.after, 0);
   const rows = after
     ? all('SELECT * FROM messages WHERE channel_id = ? AND id > ? ORDER BY id', [c.id, after])
