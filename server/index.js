@@ -447,7 +447,11 @@ app.post('/api/cloud/upload', async (req, res) => {
     return bad(res, e.message === 'LIMIT' ? 'V cloude nemáte dosť miesta alebo je súbor príliš veľký.' : 'Nahrávanie sa prerušilo. Skúste to znova.', 413);
   }
   if (size === 0) { fs.rmSync(dest, { force: true }); return bad(res, 'Súbor je prázdny.'); }
-  const mime = String(req.headers['x-file-type'] || 'application/octet-stream').slice(0, 100);
+  let mime = String(req.headers['x-file-type'] || 'application/octet-stream').slice(0, 100);
+  if (mime === 'application/octet-stream') {
+    const ext = path.extname(name).slice(1).toLowerCase();
+    mime = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf' }[ext] || mime;
+  }
   const r = run('INSERT INTO cloud_files (user_id, name, mime, size, stored, folder, created_at) VALUES (?,?,?,?,?,?,?)', [req.user.id, name, mime, size, stored, folder, now()]);
   res.json({ file: get('SELECT id, name, mime, size, folder, created_at FROM cloud_files WHERE id = ?', [r.id]), ...cloudInfo(req.user.id) });
 });
