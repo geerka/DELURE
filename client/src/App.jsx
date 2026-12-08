@@ -290,8 +290,9 @@ export default function App() {
   return (
     <AppCtx.Provider value={ctx}>
       <div className="shell">
+        {menu && <div className="rail-scrim" onClick={() => setMenu(false)} role="presentation" />}
         <nav className={`rail ${menu ? 'open' : ''}`} aria-label="Hlavná navigácia">
-          <div className="brand"><span className="mark"><i /><i /></span> Delure</div>
+          <div className="brand"><span className="mark"><i /><i /></span> Delure<button className="icon-btn rail-close" onClick={() => setMenu(false)} aria-label="Zavrieť menu" title="Zavrieť menu">‹</button></div>
           {nav.map((n, i) => n.group
             ? <div className="nav-group" key={i}>{n.group}</div>
             : n.href ? (
