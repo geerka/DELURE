@@ -392,6 +392,7 @@ export default function Chat() {
   const fileInput = useRef(null);
   const box = useRef(null);
   const lastId = useRef(0);
+  const toBottom = () => { const el = box.current; if (el) el.scrollTop = el.scrollHeight; };
   const stick = useRef(true);
 
   const channels = chs?.channels || [];
@@ -413,6 +414,7 @@ export default function Chat() {
     let alive = true; lastId.current = 0; setMsgs([]); setRecips([]); setTyping([]); stick.current = true;
     const load = async () => {
       try {
+        const firstLoad = !lastId.current;
         const d = await api(`/channels/${active}/messages${lastId.current ? `?after=${lastId.current}` : ''}`);
         if (!alive) return;
         if (d.recipients) setRecips(d.recipients);
@@ -427,6 +429,7 @@ export default function Chat() {
         if (d.deleted?.length) setMsgs((m) => (m.some((x) => d.deleted.includes(x.id) && !x.deleted) ? m.map((x) => (d.deleted.includes(x.id) ? { ...x, deleted: 1, body: '', files: [], important: 0, reply: null } : x)) : m));
         if (!d.messages.length) return;
         lastId.current = d.messages[d.messages.length - 1].id;
+        if (firstLoad) { stick.current = true; requestAnimationFrame(toBottom); setTimeout(toBottom, 120); setTimeout(toBottom, 450); }
         setMsgs((m) => { const seen = new Set(m.map((x) => x.id)); return [...m, ...d.messages.filter((x) => !seen.has(x.id))]; });
         reloadChs(); doPoll();
       } catch { /* ďalší pokus */ }
@@ -445,6 +448,12 @@ export default function Chat() {
     if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [text, active]);
   useEffect(() => { if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight; }, [msgs, typing.length, replyTo, editing]);
+  useEffect(() => {
+    const vv = window.visualViewport; if (!vv) return undefined;
+    const on = () => { if (stick.current) { toBottom(); setTimeout(toBottom, 120); } };
+    vv.addEventListener('resize', on);
+    return () => vv.removeEventListener('resize', on);
+  }, []); // eslint-disable-line
 
   const addFiles = (list) => {
     const items = [...list].map((file) => ({ key: `${file.name}-${file.size}-${Math.random()}`, file, progress: 0 }));
@@ -724,7 +733,7 @@ export default function Chat() {
               </div>
               {!text.trim() && !pending.length && recorder.supported
                 ? <button className="btn mic" onClick={recorder.start} aria-label="Nahrať hlasovú správu" title="Nahrať hlasovú správu">🎙</button>
-                : <button className="btn" onClick={send} disabled={sending || (!text.trim() && !pending.length)}>{sending ? 'Odosielam…' : editing ? 'Uložiť' : 'Odoslať'}</button>}
+                : <button className="btn" onMouseDown={(e) => e.preventDefault()} onClick={() => { send(); ta.current?.focus(); }} disabled={sending || (!text.trim() && !pending.length)}>{sending ? 'Odosielam…' : editing ? 'Uložiť' : 'Odoslať'}</button>}
             </div>
             )}
           </>

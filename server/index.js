@@ -75,13 +75,15 @@ const usersWith = (perm) => all('SELECT * FROM users WHERE active = 1').map(publ
 const markSeen = (userId, link) => run('UPDATE notifications SET read = 1 WHERE user_id = ? AND read = 0 AND link = ?', [userId, link]);
 
 // Priama správa: jedno oznámenie na rozhovor, ktoré sa priebežne aktualizuje.
-function notifyDm(recipientId, senderName, channelId) {
+const clip = (t, n = 90) => { const x = String(t || '').replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 1).trimEnd()}…` : x; };
+function notifyDm(recipientId, senderName, channelId, preview = '') {
   if (isWatching(recipientId, channelId)) return; // práve to číta, správa sa mu zobrazí sama
   const nkey = `dm:${channelId}`;
   const link = `#/chat?ch=${channelId}`;
   const ex = get('SELECT * FROM notifications WHERE user_id = ? AND nkey = ?', [recipientId, nkey]);
   const unread = get('SELECT COUNT(*) AS n FROM messages m WHERE m.channel_id = ? AND m.user_id != ? AND m.id > COALESCE((SELECT last_read FROM channel_reads WHERE channel_id = ? AND user_id = ?), 0)', [channelId, recipientId, channelId, recipientId]).n;
-  const text = unread > 4 ? `${senderName} vám poslal ${unread} nových správ` : unread > 1 ? `${senderName} vám poslal ${unread} nové správy` : `${senderName} vám poslal novú správu`;
+  const more = unread > 4 ? ` (${unread} nových správ)` : unread > 1 ? ` (${unread} nové správy)` : '';
+  const text = preview ? `${senderName}${more}: ${clip(preview)}` : `${senderName} vám poslal novú správu`;
   let nid;
   if (!ex) nid = run('INSERT INTO notifications (user_id, text, link, nkey, created_at) VALUES (?,?,?,?,?)', [recipientId, text, link, nkey, now()]).id;
   else if (ex.read) { run('UPDATE notifications SET text = ?, read = 0, digested = 0, created_at = ? WHERE id = ?', [text, now(), ex.id]); nid = ex.id; }
@@ -417,8 +419,8 @@ app.post('/api/tasks/:id/comments', (req, res) => {
   if (!body) return bad(res, 'Napíšte komentár.');
   const r = run('INSERT INTO comments (task_id, user_id, body, created_at) VALUES (?,?,?,?)', [t.id, req.user.id, body, now()]);
   const ment = mentions(body);
-  notify(ment, `${req.user.name} vás spomenul pri úlohe: ${t.title}`, `#/board?task=${t.id}`, null, req.user.id);
-  notify([t.creator_id, t.assignee_id].filter((x) => !ment.includes(x)), `Nový komentár pri úlohe: ${t.title}`, `#/board?task=${t.id}`, null, req.user.id);
+  notify(ment, `${req.user.name} vás spomenul pri úlohe „${clip(t.title, 40)}“: ${clip(body, 70)}`, `#/board?task=${t.id}`, null, req.user.id);
+  notify([t.creator_id, t.assignee_id].filter((x) => !ment.includes(x)), `${req.user.name} pri úlohe „${clip(t.title, 40)}“: ${clip(body, 70)}`, `#/board?task=${t.id}`, null, req.user.id);
   applyTask(t.id, {});
   res.json({ comment: get('SELECT * FROM comments WHERE id = ?', [r.id]) });
 });
@@ -798,7 +800,7 @@ app.post('/api/channels/:id/voice', async (req, res) => {
   typingMap.get(c.id)?.delete(req.user.id);
   if (c.kind === 'dm') {
     const peer = get('SELECT user_id FROM channel_members WHERE channel_id = ? AND user_id != ?', [c.id, req.user.id])?.user_id;
-    if (peer) notifyDm(peer, req.user.name, c.id);
+    if (peer) notifyDm(peer, req.user.name, c.id, `📊 Anketa: ${question}`);
   }
   transcribeServer(r.id);
   res.json({ message: expandAttachments([get('SELECT * FROM messages WHERE id = ?', [r.id])])[0] });
@@ -856,7 +858,7 @@ app.post('/api/channels/:id/poll', (req, res) => {
   typingMap.get(c.id)?.delete(req.user.id);
   if (c.kind === 'dm') {
     const peer = get('SELECT user_id FROM channel_members WHERE channel_id = ? AND user_id != ?', [c.id, req.user.id])?.user_id;
-    if (peer) notifyDm(peer, req.user.name, c.id);
+    if (peer) notifyDm(peer, req.user.name, c.id, '🎙 Hlasová správa');
   }
   res.json({ message: expandAttachments([get('SELECT * FROM messages WHERE id = ?', [r.id])])[0] });
 });
@@ -940,10 +942,10 @@ app.post('/api/channels/:id/messages', (req, res) => {
   if (important) sendImportant(c, req.user, { id: r.id, body });
   if (c.kind === 'dm' && !important) {
     const peer = get('SELECT user_id FROM channel_members WHERE channel_id = ? AND user_id != ?', [c.id, req.user.id])?.user_id;
-    if (peer) notifyDm(peer, req.user.name, c.id);
+    if (peer) notifyDm(peer, req.user.name, c.id, body || '📎 Súbor');
   }
   notify(mentions(body).filter((id) => { const u = get('SELECT * FROM users WHERE id = ?', [id]); return u && channelVisible(publicUser(u), c); }),
-    `${req.user.name} vás spomenul v chate`, `#/chat?ch=${c.id}&m=${r.id}`, null, req.user.id);
+    `${req.user.name} vás spomenul${c.kind === 'channel' ? ` v #${c.name}` : ''}: ${clip(body || '📎 Súbor')}`, `#/chat?ch=${c.id}&m=${r.id}`, null, req.user.id);
   res.json({ message: expandAttachments([get('SELECT * FROM messages WHERE id = ?', [r.id])])[0] });
 });
 
