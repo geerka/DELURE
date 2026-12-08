@@ -184,6 +184,34 @@ export default function App() {
     return () => clearInterval(id);
   }, [boot, doPoll]);
 
+  // Posun prstom z ľavého okraja otvorí menu (namiesto návratu späť v prehliadači), posun doľava ho zavrie.
+  const menuRef = useRef(false);
+  menuRef.current = menu;
+  useEffect(() => {
+    let g = null;
+    const start = (e) => {
+      if (window.innerWidth > 860 || e.touches.length !== 1) { g = null; return; }
+      const t = e.touches[0];
+      if (!menuRef.current && t.clientX <= 36) g = { x: t.clientX, y: t.clientY, mode: 'open' };
+      else if (menuRef.current) g = { x: t.clientX, y: t.clientY, mode: 'close' };
+      else g = null;
+    };
+    const move = (e) => {
+      if (!g) return;
+      const t = e.touches[0]; const dx = t.clientX - g.x; const dy = t.clientY - g.y;
+      if (Math.abs(dy) > Math.abs(dx) * 1.2 && Math.abs(dy) > 12) { g = null; return; }
+      if (g.mode === 'open' && dx > 8 && e.cancelable) e.preventDefault();
+      if (g.mode === 'open' && dx > 50) { setMenu(true); g = null; }
+      else if (g.mode === 'close' && dx < -50) { setMenu(false); g = null; }
+    };
+    const end = () => { g = null; };
+    document.addEventListener('touchstart', start, { passive: true });
+    document.addEventListener('touchmove', move, { passive: false });
+    document.addEventListener('touchend', end, { passive: true });
+    document.addEventListener('touchcancel', end, { passive: true });
+    return () => { document.removeEventListener('touchstart', start); document.removeEventListener('touchmove', move); document.removeEventListener('touchend', end); document.removeEventListener('touchcancel', end); };
+  }, []);
+
   if (boot === undefined) return null;
   if (!boot) return <Login onLogin={() => loadBoot()} />;
 

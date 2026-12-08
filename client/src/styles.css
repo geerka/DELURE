@@ -21,7 +21,7 @@
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
 #root { height: 100dvh; }
-body { overflow-x: hidden; }
+body { overflow-x: hidden; overscroll-behavior-x: none; }
 body {
   margin: 0; background: var(--ground); color: var(--ink);
   font: 400 14.5px/1.45 var(--font-body); -webkit-font-smoothing: antialiased;
