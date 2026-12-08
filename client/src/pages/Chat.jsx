@@ -395,7 +395,17 @@ export default function Chat() {
   const stick = useRef(true);
 
   const channels = chs?.channels || [];
-  useEffect(() => { if (!active && channels.length && window.innerWidth > 760) setActive(channels.find((c) => c.kind === 'channel')?.id || channels[0].id); }, [channels.length]); // eslint-disable-line
+  const lastKey = `delure.lastChat.${me.id}`;
+  useEffect(() => {
+    if (active || !channels.length || route.query.ch) return;
+    let saved = null;
+    try { saved = Number(localStorage.getItem(lastKey)) || null; } catch { /* nič */ }
+    const target = channels.find((c) => c.id === saved);
+    if (target) setActive(target.id);
+    else if (window.innerWidth > 760) setActive(channels.find((c) => c.kind === 'channel')?.id || channels[0].id);
+  }, [channels.length]); // eslint-disable-line
+  useEffect(() => { if (active) { try { localStorage.setItem(lastKey, String(active)); } catch { /* nič */ } } }, [active]); // eslint-disable-line
+  const backToList = () => { try { localStorage.removeItem(lastKey); } catch { /* nič */ } setActive(null); };
   useEffect(() => { if (route.query.ch) setActive(Number(route.query.ch)); }, [route.query.ch]);
 
   useEffect(() => {
@@ -610,7 +620,7 @@ export default function Chat() {
         {cur ? (
           <>
             <div className="chat-title">
-              <button className="icon-btn chat-back" onClick={() => setActive(null)} aria-label="Späť na zoznam">‹</button>
+              <button className="icon-btn chat-back" onClick={backToList} aria-label="Späť na zoznam">‹</button>
               <h2>{cur.kind === 'dm' ? cur.name : `# ${cur.name}`}</h2>
               {cur.kind === 'channel' && <span className="muted">{cur.depts.length ? 'Viditeľné pre vybrané oddelenia' : 'Všetci'}</span>}
               {cur.kind === 'dm' && teamById[cur.peer] && <DeptTag dept={teamById[cur.peer].dept} />}
