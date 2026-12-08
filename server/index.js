@@ -638,7 +638,7 @@ function sendImportant(c, sender, msg) {
   const preview = (msg.body || 'Súbor').replace(/\s+/g, ' ').slice(0, 140);
   const where = c.kind === 'dm' ? 'priama správa' : `kanál ${c.name}`;
   const title = `Dôležité od ${sender.name}`;
-  const link = `#/chat?ch=${c.id}`;
+  const link = `#/chat?ch=${c.id}&m=${msg.id}`;
   for (const r of recipientsOf(c, sender.id)) {
     let nid = null;
     const seen = isWatching(r.id, c.id);
@@ -697,6 +697,7 @@ app.get('/api/channels/:id/messages', (req, res) => {
     ? all('SELECT * FROM messages WHERE channel_id = ? AND id > ? ORDER BY id', [c.id, after])
     : all('SELECT * FROM (SELECT * FROM messages WHERE channel_id = ? ORDER BY id DESC LIMIT 100) ORDER BY id', [c.id]);
   markSeen(req.user.id, `#/chat?ch=${c.id}`);
+  run("UPDATE notifications SET read = 1 WHERE user_id = ? AND read = 0 AND link LIKE ?", [req.user.id, `#/chat?ch=${c.id}&%`]);
   run('UPDATE notifications SET read = 1 WHERE user_id = ? AND nkey = ?', [req.user.id, `dm:${c.id}`]);
   if (rows.length) {
     run('INSERT INTO channel_reads (channel_id, user_id, last_read) VALUES (?,?,?) ON CONFLICT(channel_id, user_id) DO UPDATE SET last_read = MAX(last_read, excluded.last_read)', [c.id, req.user.id, rows[rows.length - 1].id]);
@@ -883,7 +884,7 @@ app.post('/api/channels/:id/messages', (req, res) => {
     if (peer) notifyDm(peer, req.user.name, c.id);
   }
   notify(mentions(body).filter((id) => { const u = get('SELECT * FROM users WHERE id = ?', [id]); return u && channelVisible(publicUser(u), c); }),
-    `${req.user.name} vás spomenul v chate`, `#/chat?ch=${c.id}`, null, req.user.id);
+    `${req.user.name} vás spomenul v chate`, `#/chat?ch=${c.id}&m=${r.id}`, null, req.user.id);
   res.json({ message: expandAttachments([get('SELECT * FROM messages WHERE id = ?', [r.id])])[0] });
 });
 

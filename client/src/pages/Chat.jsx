@@ -297,7 +297,7 @@ function NewChannel({ onClose, onDone }) {
 }
 
 export default function Chat() {
-  const { me, team, teamById, route, go, toast, poll, doPoll } = useApp();
+  const { me, team, teamById, route, go, toast, poll, doPoll, depts } = useApp();
   const [chs, , reloadChs] = useLoad(() => api('/channels'), [poll.chat], 15000);
   const [active, setActive] = useState(route.query.ch ? Number(route.query.ch) : null);
   const [msgs, setMsgs] = useState([]);
@@ -312,6 +312,8 @@ export default function Chat() {
   const [typing, setTyping] = useState([]);
   const [menu, setMenu] = useState(null);
   const [editing, setEditing] = useState(null);
+  const [caret, setCaret] = useState(0);
+  const [mi, setMi] = useState(0);
   const press = useRef({});
   const lastTyping = useRef(0);
   const [voiceSending, setVoiceSending] = useState(false);
@@ -478,10 +480,29 @@ export default function Chat() {
     } catch (e) { toast(e.message, 'err'); }
   };
   const jumpTo = (id) => { const el = box.current?.querySelector(`[data-mid="${id}"]`); if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1400); } };
+  const jumped = useRef('');
+  useEffect(() => {
+    const id = route.query.m;
+    if (!id || jumped.current === `${active}:${id}`) return;
+    const el = box.current?.querySelector(`[data-mid="${id}"]`);
+    if (el) { jumped.current = `${active}:${id}`; stick.current = false; setTimeout(() => jumpTo(id), 50); }
+  }, [route.query.m, msgs.length, active]); // eslint-disable-line
   const snippet = (r) => (r.deleted ? 'Správa bola zmazaná' : r.body || (r.voice ? '🎙 Hlasová správa' : r.files ? '📎 Súbor' : ''));
   const showMenu = !editing && /^\/[^\s]*$/.test(text) && norm('/dolezite').startsWith(norm(text)) ;
   const applyCmd = () => setText('/dôležité ');
   const cur = channels.find((c) => c.id === active);
+  const mm = /(^|\s)@([a-z0-9._-]*)$/i.exec(text.slice(0, caret));
+  const mentionList = mm && cur ? team.filter((u) => u.active && u.id !== me.id && u.username
+    && (cur.kind === 'dm' ? u.id === cur.peer : u.role !== 'member' || !cur.depts.length || cur.depts.includes(u.dept))
+    && (norm(u.name).includes(norm(mm[2])) || u.username.toLowerCase().startsWith(mm[2].toLowerCase()))).slice(0, 6) : [];
+  const showMention = !editing && mentionList.length > 0;
+  const pickMention = (u) => {
+    const start = caret - mm[2].length - 1;
+    const next = `${text.slice(0, start)}@${u.username} ${text.slice(caret)}`;
+    const pos = start + u.username.length + 2;
+    setText(next); setMi(0);
+    setTimeout(() => { ta.current?.focus(); ta.current?.setSelectionRange(pos, pos); setCaret(pos); }, 0);
+  };
   const rooms = channels.filter((c) => c.kind === 'channel');
   const dms = channels.filter((c) => c.kind === 'dm');
   const Item = ({ c }) => (
@@ -531,7 +552,7 @@ export default function Chat() {
                     <div className={`msg ${m.important ? 'important' : ''} ${m.deleted ? 'gone' : ''} ${menu?.id === m.id ? 'picked' : ''}`} data-mid={m.id} {...(m.deleted ? {} : pressProps(m))}>
                       <Avatar user={u} size={32} />
                       {m.deleted ? <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small><div className="muted"><i>Správa bola zmazaná</i></div></div> : (<>
-                      <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small>{m.edited_at && <small className="edited">upravené</small>}{m.reply && <button className="reply-quote" onClick={() => jumpTo(m.reply.id)}><b>{teamById[m.reply.user_id]?.name || 'Používateľ'}</b><span>{snippet(m.reply)}</span></button>}{m.important ? <span className="imp-tag">Dôležité</span> : null}{m.body && <div>{m.body.split(/(@[a-z0-9._-]+)/gi).map((p, i) => (p.startsWith('@') ? <span className="mention" key={i}>{p}</span> : p))}</div>}{m.voice && <VoiceMsg m={m} mine={m.user_id === me.id} canServer={canServer} />}{m.files?.length > 0 && <div className="msg-files">{m.files.map((f) => <FileView key={f.id} f={f} />)}</div>}{m.reactions?.length > 0 && <Reactions m={m} me={me} teamById={teamById} onToggle={(e) => react(m, e)} />}{m.user_id === me.id && <Receipt m={m} recips={recips} teamById={teamById} group={cur.kind === 'channel'} />}</div>
+                      <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small>{m.edited_at && <small className="edited">upravené</small>}{m.reply && <button className="reply-quote" onClick={() => jumpTo(m.reply.id)}><b>{teamById[m.reply.user_id]?.name || 'Používateľ'}</b><span>{snippet(m.reply)}</span></button>}{m.important ? <span className="imp-tag">Dôležité</span> : null}{m.body && <div>{m.body.split(/(@[a-z0-9._-]+)/gi).map((p, i) => (p.startsWith('@') ? (() => { const mu = team.find((t) => t.username?.toLowerCase() === p.slice(1).toLowerCase()); return <span className={`mention ${mu?.id === me.id ? 'me' : ''}`} key={i} title={mu ? mu.name : undefined}>{mu ? `@${mu.name}` : p}</span>; })() : p))}</div>}{m.voice && <VoiceMsg m={m} mine={m.user_id === me.id} canServer={canServer} />}{m.files?.length > 0 && <div className="msg-files">{m.files.map((f) => <FileView key={f.id} f={f} />)}</div>}{m.reactions?.length > 0 && <Reactions m={m} me={me} teamById={teamById} onToggle={(e) => react(m, e)} />}{m.user_id === me.id && <Receipt m={m} recips={recips} teamById={teamById} group={cur.kind === 'channel'} />}</div>
                       <div className="msg-actions">
                         {EMOJIS.map((e) => <button key={e} className="icon-btn" title="Reagovať" aria-label={`Reagovať ${e}`} onClick={() => react(m, e)}>{e}</button>)}
                         <button className="icon-btn" title="Odpovedať" aria-label="Odpovedať na správu" onClick={() => startReply(m)}>↩</button>
@@ -583,6 +604,15 @@ export default function Chat() {
               <input ref={fileInput} type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
               <button className="icon-btn" onClick={() => fileInput.current.click()} aria-label="Pripojiť súbor" title="Pripojiť súbor, PDF alebo fotku" disabled={sending}>📎</button>
               <div className="grow" style={{ position: 'relative' }}>
+                {showMention && (
+                  <div className="cmd-menu mention-menu" role="listbox" aria-label="Označiť osobu">
+                    {mentionList.map((u, i) => (
+                      <button key={u.id} role="option" aria-selected={i === mi} className={i === mi ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); pickMention(u); }}>
+                        <Avatar user={u} size={28} /><span className="mn"><b>{u.name}</b><span>@{u.username} · {u.title || depts[u.dept] || ''}</span></span>
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {showMenu && (
                   <div className="cmd-menu" role="listbox">
                     <button role="option" aria-selected="true" className="on" onMouseDown={(e) => { e.preventDefault(); applyCmd(); }}>
@@ -591,8 +621,14 @@ export default function Chat() {
                   </div>
                 )}
                 {!editing && parsed.important && <div className="imp-hint">Dôležitá správa: príjemcovia dostanú upozornenie okamžite. <button className="link-btn" onClick={() => setText(parsed.body)}>Zrušiť</button></div>}
-                <textarea ref={ta} value={text} onChange={(e) => { setText(e.target.value); if (e.target.value.trim()) sendTyping(); }} placeholder="Napíšte správu alebo pripojte súbor. Napíšte / pre príkazy. Enter odošle." rows={1} onPaste={onPaste}
+                <textarea ref={ta} value={text} onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setMi(0); if (e.target.value.trim()) sendTyping(); }} onClick={(e) => setCaret(e.target.selectionStart)} onKeyUp={(e) => { if (e.key.startsWith('Arrow') && !showMention) setCaret(e.target.selectionStart); }} placeholder="Napíšte správu…  (@ označí, / príkazy)" rows={1} onPaste={onPaste}
                   onKeyDown={(e) => {
+                    if (showMention) {
+                      if (e.key === 'ArrowDown') { e.preventDefault(); setMi((mi + 1) % mentionList.length); return; }
+                      if (e.key === 'ArrowUp') { e.preventDefault(); setMi((mi + mentionList.length - 1) % mentionList.length); return; }
+                      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pickMention(mentionList[mi] || mentionList[0]); return; }
+                      if (e.key === 'Escape') { e.preventDefault(); setCaret(0); return; }
+                    }
                     if (showMenu && (e.key === 'Tab' || e.key === 'Enter')) { e.preventDefault(); applyCmd(); return; }
                     if (showMenu && e.key === 'Escape') { setText(''); return; }
                     if (editing && e.key === 'Escape') { setEditing(null); setText(''); return; }

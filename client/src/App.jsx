@@ -176,6 +176,15 @@ export default function App() {
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
   }, []);
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return undefined;
+    const onMsg = (e) => {
+      if (e.data?.type !== 'open' || !e.data.url) return;
+      try { const u = new URL(e.data.url, window.location.origin); if (u.origin === window.location.origin && u.hash) window.location.hash = u.hash.replace(/^#/, ''); } catch { /* nič */ }
+    };
+    navigator.serviceWorker.addEventListener('message', onMsg);
+    return () => navigator.serviceWorker.removeEventListener('message', onMsg);
+  }, []);
   const doPoll = useCallback(() => api('/poll').then(setPoll).catch(() => {}), []);
   useEffect(() => {
     if (!boot) return undefined;
