@@ -8,6 +8,8 @@ self.addEventListener('push', (event) => {
     body: d.body || 'Máte nové oznámenie.',
     tag: d.tag || 'delure',
     renotify: true,
+    requireInteraction: !!d.important,
+    vibrate: d.important ? [200, 100, 200, 100, 400] : undefined,
     data: { url: d.url || '/' },
   }));
 });

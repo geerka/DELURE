@@ -67,6 +67,10 @@ Ak sa používateľ na oznámenie v aplikácii nepozrie do 30 minút (`DIGEST_MI
 - **E-mail:** nastavte na Railway `RESEND_API_KEY` a `MAIL_FROM` (odporúčané, funguje cez HTTPS), alebo `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`. Railway na nižších plánoch blokuje SMTP porty. Používateľ musí mať vyplnený e-mail v profile.
 - **Telefón a počítač (push):** každý používateľ si v **Môj profil → Upozornenia mimo aplikácie** zapne upozornenia na svojom zariadení. Kľúče sa vytvoria samy. Na iPhone treba stránku najprv v Safari pridať na plochu. Vyžaduje HTTPS (Railway ho má).
 - V profile je tlačidlo **Poslať skúšobné oznámenie**.
+- **Kedy čo príde:** v profile si každý vyberie pre každú kategóriu (úlohy, komentáre, zmienky, priame správy, žiadosti, termíny, kalendár…) jednu z možností: **hneď**, **v 30-minútovom súhrne** alebo **len v aplikácii**.
+- **Nastavenie pre iných:** servisný admin to vie nastaviť aj ostatným (**Používatelia → upraviť človeka → Upozornenia**) a môže nastavenie **zamknúť**, aby si ho človek nemohol zmeniť.
+- **Dôležité správy:** v chate napíšte `/dôležité text`. Príjemcom príde upozornenie **hneď** (aj e-mail a push), v aplikácii červený pruh.
+- **Doručené a prečítané:** pri správach je ✓ odoslané, ✓✓ doručené, modré ✓✓ prečítané; v skupine je vidno, kto správu prečítal.
 
 ## Súbory v chate a osobný cloud
 

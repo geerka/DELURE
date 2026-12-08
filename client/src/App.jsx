@@ -117,7 +117,7 @@ function Notifications({ unread, onChange }) {
           <header><b>Oznámenia</b><button className="btn ghost small" onClick={readAll} disabled={!unread}>Označiť všetko ako prečítané</button></header>
           {items.length === 0 && <div className="empty"><strong>Zatiaľ nič nové</strong><p>Upozorníme vás na nové úlohy, komentáre a schválenia.</p></div>}
           {items.map((n) => (
-            <button key={n.id} className={`notif ${n.read ? '' : 'unread'}`} onClick={() => click(n)}>
+            <button key={n.id} className={`notif ${n.read ? '' : 'unread'} ${n.important ? 'imp' : ''}`} onClick={() => click(n)}>
               {n.text}<small>{fmtDateTime(n.created_at)}</small>
             </button>
           ))}
@@ -265,6 +265,13 @@ export default function App() {
             <div className="grow" />
             <Notifications unread={poll.notifications} onChange={doPoll} />
           </div>
+          {poll.urgent && (
+            <div className="urgent-bar" role="alert">
+              <b>Dôležité</b>
+              <span className="grow">{poll.urgent.text.replace(/^Dôležité od /, 'od ')}</span>
+              <button className="btn small" onClick={async () => { await api('/notifications/read', { method: 'POST', body: { id: poll.urgent.id } }); doPoll(); if (poll.urgent.link) go(poll.urgent.link.replace(/^#/, '')); }}>Otvoriť</button>
+            </div>
+          )}
           <main className={`content ${flush ? 'flush' : ''}`} key={route.path}>{page}</main>
         </div>
       </div>

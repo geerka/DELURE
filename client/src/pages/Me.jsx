@@ -22,6 +22,7 @@ function Alerts() {
   }, [supported, s?.devices]);
 
   if (!s) return null;
+  const setMode = async (key, mode) => { try { await api('/notify/settings', { method: 'PUT', body: { prefs: { [key]: mode } } }); reload(); } catch (e) { toast(e.message, 'err'); } };
   const toggleEmail = async (v) => { try { await api('/notify/settings', { method: 'PUT', body: { email: v } }); reload(); } catch (e) { toast(e.message, 'err'); } };
   const enable = async () => {
     setBusy(true);
@@ -51,7 +52,7 @@ function Alerts() {
     <section className="panel" style={{ gridColumn: '1 / -1' }}>
       <div className="head"><h3>Upozornenia mimo aplikácie</h3></div>
       <p className="muted" style={{ marginTop: 0 }}>
-        Ak sa na oznámenie v aplikácii nepozriete do {s.minutes} minút, pošleme vám jednu správu so všetkým, čo vám medzitým pribudlo. Obsahuje vždy aktuálny počet nových oznámení.
+        Oznámenia, ktoré máte nastavené na súhrn, pošleme ako jednu správu, ak sa na ne nepozriete do {s.minutes} minút. Správa obsahuje všetko, čo vám medzitým pribudlo.
       </p>
       <div className="grid cols-2">
         <div>
@@ -75,6 +76,31 @@ function Alerts() {
           )}
           <p className="muted" style={{ margin: '6px 0 0', fontSize: 13 }}>Zariadení s upozorneniami: {s.devices}. Zapnite ich na každom zariadení zvlášť.</p>
         </div>
+      </div>
+      <div className="section-title" style={{ marginTop: 18 }}>Ktoré oznámenia chcete dostávať a ako</div>
+      <p className="muted" style={{ margin: '0 0 8px', fontSize: 13 }}>
+        <b>Hneď</b>: príde okamžite. <b>Súhrn po {s.minutes} min</b>: príde jedna správa, ak sa na ne nepozriete. <b>Len v aplikácii</b>: nikdy neposielame e-mail ani push. Dôležité správy (príkaz /dôležité) chodia vždy hneď.
+      </p>
+      {s.locked && <p className="chip warn" style={{ marginBottom: 8 }}>Toto nastavenie vám určil servisný admin. Môže ho zmeniť len on.</p>}
+      <div className="table-wrap">
+        <table>
+          <thead><tr><th>Oznámenie</th><th style={{ width: 210 }}>Ako</th></tr></thead>
+          <tbody>
+            {s.categories.map((c) => (
+              <tr key={c.key}>
+                <td><b>{c.label}</b><div className="muted" style={{ fontSize: 12.5 }}>{c.hint}</div></td>
+                <td>
+                  <select value={c.mode} aria-label={c.label} disabled={s.locked} onChange={(e) => setMode(c.key, e.target.value)}>
+                    <option value="instant">Hneď</option>
+                    <option value="digest">Súhrn po {s.minutes} min</option>
+                    <option value="off">Len v aplikácii</option>
+                  </select>
+                </td>
+              </tr>
+            ))}
+            <tr><td><b>Dôležité správy</b><div className="muted" style={{ fontSize: 12.5 }}>správa s príkazom /dôležité</div></td><td><span className="chip bad">Vždy hneď</span></td></tr>
+          </tbody>
+        </table>
       </div>
       <div className="row end" style={{ marginTop: 12 }}><button className="btn ghost" onClick={test}>Poslať skúšobné oznámenie</button></div>
     </section>

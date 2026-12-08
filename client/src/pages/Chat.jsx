@@ -15,6 +15,38 @@ export function FileView({ f }) {
   );
 }
 
+const norm = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+// "/dôležité text" (aj bez diakritiky) označí správu ako dôležitú
+export function parseImportant(text) {
+  const m = /^(\/\S+)\s+([\s\S]*)$/.exec(text);
+  if (m && /^\/dolezit[ey]?$/.test(norm(m[1]))) return { important: true, body: m[2] };
+  return { important: false, body: text };
+}
+
+function Receipt({ m, recips, teamById, group }) {
+  if (!recips.length) return <small className="receipt">✓ Odoslané</small>;
+  const read = recips.filter((r) => r.read >= m.id);
+  const delivered = recips.filter((r) => r.delivered >= m.id);
+  const n = recips.length;
+  const names = (list) => list.map((r) => teamById[r.id]?.name.split(' ')[0]).join(', ');
+  if (!group || n === 1) {
+    const st = read.length ? ['✓✓', 'Prečítané', 'read'] : delivered.length ? ['✓✓', 'Doručené', 'del'] : ['✓', 'Odoslané', ''];
+    return <small className={`receipt ${st[2]}`} title={st[1]}>{st[0]} {st[1]}</small>;
+  }
+  const cls = read.length === n ? 'read' : delivered.length ? 'del' : '';
+  return (
+    <small className={`receipt ${cls}`}>
+      {read.length === n ? '✓✓ Prečítali všetci' : read.length ? `✓✓ Prečítalo ${read.length} z ${n}` : delivered.length ? `✓✓ Doručené ${delivered.length} z ${n}` : '✓ Odoslané'}
+      {read.length > 0 && read.length < n && <span className="muted"> · {names(read)}</span>}
+      {read.length < n && delivered.length > read.length && read.length === 0 && <span className="muted"> · bez prečítania</span>}
+      {read.length > 0 && <details className="receipt-det"><summary>Kto čo</summary>
+        <div><b>Prečítali:</b> {names(read)}</div>
+        {n - read.length > 0 && <div><b>Ešte nie:</b> {names(recips.filter((r) => r.read < m.id))}</div>}
+      </details>}
+    </small>
+  );
+}
+
 const timeOf = (s) => { const d = new Date(s); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
 function NewChannel({ onClose, onDone }) {
@@ -49,6 +81,8 @@ export default function Chat() {
   const [pending, setPending] = useState([]);
   const [sending, setSending] = useState(false);
   const [dropping, setDropping] = useState(false);
+  const [recips, setRecips] = useState([]);
+  const [cmdIdx, setCmdIdx] = useState(0);
   const fileInput = useRef(null);
   const box = useRef(null);
   const lastId = useRef(0);
@@ -60,11 +94,13 @@ export default function Chat() {
 
   useEffect(() => {
     if (!active) return undefined;
-    let alive = true; lastId.current = 0; setMsgs([]); stick.current = true;
+    let alive = true; lastId.current = 0; setMsgs([]); setRecips([]); stick.current = true;
     const load = async () => {
       try {
         const d = await api(`/channels/${active}/messages${lastId.current ? `?after=${lastId.current}` : ''}`);
-        if (!alive || !d.messages.length) return;
+        if (!alive) return;
+        if (d.recipients) setRecips(d.recipients);
+        if (!d.messages.length) return;
         lastId.current = d.messages[d.messages.length - 1].id;
         setMsgs((m) => { const seen = new Set(m.map((x) => x.id)); return [...m, ...d.messages.filter((x) => !seen.has(x.id))]; });
         reloadChs(); doPoll();
@@ -81,9 +117,11 @@ export default function Chat() {
     const items = [...list].map((file) => ({ key: `${file.name}-${file.size}-${Math.random()}`, file, progress: 0 }));
     if (items.length) setPending((p) => [...p, ...items].slice(0, 10));
   };
+  const parsed = parseImportant(text);
   const send = async () => {
-    const body = text.trim();
+    const body = parsed.body.trim();
     if ((!body && !pending.length) || sending) return;
+    if (parsed.important && !body && !pending.length) return;
     setSending(true);
     const ids = [];
     try {
@@ -98,7 +136,7 @@ export default function Chat() {
         const r = await uploadToCloud(item.file, { folder: 'Chat', onProgress: (v) => setPending((p) => p.map((x) => (x.key === item.key ? { ...x, progress: v } : x))) });
         ids.push(r.file.id);
       }
-      const { message } = await api(`/channels/${active}/messages`, { method: 'POST', body: { body, attachments: ids } });
+      const { message } = await api(`/channels/${active}/messages`, { method: 'POST', body: { body, attachments: ids, important: parsed.important } });
       lastId.current = message.id; stick.current = true;
       setMsgs((m) => [...m, message]);
       setText(''); setPending([]);
@@ -114,6 +152,8 @@ export default function Chat() {
     try { const { id } = await api('/channels/dm', { method: 'POST', body: { user_id: Number(uid) } }); setNewDm(false); await reloadChs(); setActive(id); } catch (e) { toast(e.message, 'err'); }
   };
 
+  const showMenu = /^\/[^\s]*$/.test(text) && norm('/dolezite').startsWith(norm(text)) ;
+  const applyCmd = () => setText('/dôležité ');
   const cur = channels.find((c) => c.id === active);
   const rooms = channels.filter((c) => c.kind === 'channel');
   const dms = channels.filter((c) => c.kind === 'dm');
@@ -161,9 +201,9 @@ export default function Chat() {
                 return (
                   <React.Fragment key={m.id}>
                     {sep}
-                    <div className="msg">
+                    <div className={`msg ${m.important ? 'important' : ''}`}>
                       <Avatar user={u} size={32} />
-                      <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small>{m.body && <div>{m.body.split(/(@[a-z0-9._-]+)/gi).map((p, i) => (p.startsWith('@') ? <span className="mention" key={i}>{p}</span> : p))}</div>}{m.files?.length > 0 && <div className="msg-files">{m.files.map((f) => <FileView key={f.id} f={f} />)}</div>}</div>
+                      <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small>{m.important ? <span className="imp-tag">Dôležité</span> : null}{m.body && <div>{m.body.split(/(@[a-z0-9._-]+)/gi).map((p, i) => (p.startsWith('@') ? <span className="mention" key={i}>{p}</span> : p))}</div>}{m.files?.length > 0 && <div className="msg-files">{m.files.map((f) => <FileView key={f.id} f={f} />)}</div>}{m.user_id === me.id && <Receipt m={m} recips={recips} teamById={teamById} group={cur.kind === 'channel'} />}</div>
                     </div>
                   </React.Fragment>
                 );
@@ -184,8 +224,22 @@ export default function Chat() {
             <div className="composer" style={pending.length ? { borderTop: 0 } : undefined}>
               <input ref={fileInput} type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
               <button className="icon-btn" onClick={() => fileInput.current.click()} aria-label="Pripojiť súbor" title="Pripojiť súbor, PDF alebo fotku" disabled={sending}>📎</button>
-              <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Napíšte správu alebo pripojte súbor. Enter odošle, Shift+Enter nový riadok." rows={1} onPaste={onPaste}
-                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} aria-label="Správa" />
+              <div className="grow" style={{ position: 'relative' }}>
+                {showMenu && (
+                  <div className="cmd-menu" role="listbox">
+                    <button role="option" aria-selected="true" className="on" onMouseDown={(e) => { e.preventDefault(); applyCmd(); }}>
+                      <b>/dôležité</b><span>Správa s okamžitým upozornením. Príde hneď e-mailom aj na telefón, bez čakania 30 minút.</span>
+                    </button>
+                  </div>
+                )}
+                {parsed.important && <div className="imp-hint">Dôležitá správa: príjemcovia dostanú upozornenie okamžite. <button className="link-btn" onClick={() => setText(parsed.body)}>Zrušiť</button></div>}
+                <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Napíšte správu alebo pripojte súbor. Napíšte / pre príkazy. Enter odošle." rows={1} onPaste={onPaste}
+                  onKeyDown={(e) => {
+                    if (showMenu && (e.key === 'Tab' || e.key === 'Enter')) { e.preventDefault(); applyCmd(); return; }
+                    if (showMenu && e.key === 'Escape') { setText(''); return; }
+                    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+                  }} aria-label="Správa" />
+              </div>
               <button className="btn" onClick={send} disabled={sending || (!text.trim() && !pending.length)}>{sending ? 'Odosielam…' : 'Odoslať'}</button>
             </div>
           </>

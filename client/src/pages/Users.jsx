@@ -6,6 +6,39 @@ import { useApp, useLoad, PageHead, Modal, Field, DeptTag, Avatar, fmtDateTime }
 
 const ROLES = { superadmin: 'Servisný admin', admin: 'Administrátor', member: 'Používateľ' };
 
+function NotifyAdmin({ userId }) {
+  const { toast } = useApp();
+  const [d, , reload] = useLoad(() => api(`/users/${userId}/notify`), [userId]);
+  if (!d) return null;
+  const save = async (body) => { try { await api(`/users/${userId}/notify`, { method: 'PUT', body }); toast('Uložené'); reload(); } catch (e) { toast(e.message, 'err'); } };
+  return (
+    <div style={{ marginTop: 18 }}>
+      <div className="section-title">Kedy mu chodia upozornenia (e-mail a telefón)</div>
+      <p className="muted" style={{ margin: '0 0 8px', fontSize: 13 }}>
+        Hneď, súhrn po {d.minutes} minútach alebo len v aplikácii. Dôležité správy chodia vždy hneď. {!d.hasAddress && 'Človek nemá vyplnený e-mail, push si zapína sám na svojom zariadení.'}
+      </p>
+      <div className="table-wrap">
+        <table>
+          <tbody>{d.categories.map((c) => (
+            <tr key={c.key}>
+              <td><b>{c.label}</b><div className="muted" style={{ fontSize: 12.5 }}>{c.hint}</div></td>
+              <td style={{ width: 200 }}>
+                <select value={c.mode} aria-label={c.label} onChange={(e) => save({ prefs: { [c.key]: e.target.value } })}>
+                  <option value="instant">Hneď</option><option value="digest">Súhrn po {d.minutes} min</option><option value="off">Len v aplikácii</option>
+                </select>
+              </td>
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>
+      <label className="row" style={{ gap: 8, marginTop: 8 }}>
+        <input type="checkbox" style={{ width: 16, height: 16 }} checked={d.locked} onChange={(e) => save({ locked: e.target.checked })} />
+        Zamknúť: človek si toto nastavenie nebude môcť zmeniť
+      </label>
+    </div>
+  );
+}
+
 function UserModal({ user, defaults, onClose, onSaved }) {
   const { me, depts, permissionLabels, toast } = useApp();
   const isNew = !user.id;
@@ -77,6 +110,7 @@ function UserModal({ user, defaults, onClose, onSaved }) {
           {!isSuper && !customised && <p className="muted" style={{ fontSize: 12.5 }}>Predvolené oprávnenia podľa oddelenia a roly. Zmeňte, čo treba.</p>}
         </div>
       </div>
+      {!isNew && meSuper && <NotifyAdmin userId={user.id} />}
     </Modal>
   );
 }

@@ -263,6 +263,11 @@ const hasCol = (table, col) => all(`PRAGMA table_info(${table})`).some((c) => c.
 if (!hasCol('notifications', 'digested')) sqlite.exec('ALTER TABLE notifications ADD COLUMN digested INTEGER NOT NULL DEFAULT 0');
 if (!hasCol('users', 'notify_email')) sqlite.exec('ALTER TABLE users ADD COLUMN notify_email INTEGER NOT NULL DEFAULT 1');
 if (!hasCol('messages', 'attachments')) sqlite.exec("ALTER TABLE messages ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'");
+if (!hasCol('messages', 'important')) sqlite.exec('ALTER TABLE messages ADD COLUMN important INTEGER NOT NULL DEFAULT 0');
+if (!hasCol('notifications', 'important')) sqlite.exec('ALTER TABLE notifications ADD COLUMN important INTEGER NOT NULL DEFAULT 0');
+if (!hasCol('channel_reads', 'last_delivered')) sqlite.exec('ALTER TABLE channel_reads ADD COLUMN last_delivered INTEGER NOT NULL DEFAULT 0');
+if (!hasCol('users', 'notify_prefs')) sqlite.exec("ALTER TABLE users ADD COLUMN notify_prefs TEXT NOT NULL DEFAULT '{}'");
+if (!hasCol('users', 'notify_locked')) sqlite.exec('ALTER TABLE users ADD COLUMN notify_locked INTEGER NOT NULL DEFAULT 0');
 if (!hasCol('users', 'quota_mb')) sqlite.exec('ALTER TABLE users ADD COLUMN quota_mb INTEGER');
 sqlite.exec(`CREATE TABLE IF NOT EXISTS cloud_files (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

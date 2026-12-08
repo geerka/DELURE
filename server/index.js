@@ -13,7 +13,7 @@ import {
   COOKIE, DEPTS, PERMISSIONS, defaultPerms,
 } from './auth.js';
 import { seedDefaults, seedDemo } from './seed.js';
-import { startDigest, sendTest, vapidPublicKey, emailMode, digestMinutes } from './notify.js';
+import { startDigest, sendTest, sendImmediate, appUrl, vapidPublicKey, emailMode, digestMinutes, CATEGORIES, categoryOf, prefFor } from './notify.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -37,12 +37,25 @@ const STATUSES = ['new', 'doing', 'waiting', 'review', 'done'];
 const PRIORITIES = ['low', 'normal', 'high', 'urgent'];
 const DEPT_KEYS = Object.keys(DEPTS);
 
+// Ak má používateľ pre tento druh oznámenia nastavené „hneď“, pošle sa e-mail a push okamžite.
+function instantMaybe(uid, nid, text, link, nkey, important = 0) {
+  try {
+    const row = get('SELECT * FROM users WHERE id = ? AND active = 1', [uid]);
+    if (!row || prefFor(row, categoryOf({ text, link, nkey, important })) !== 'instant') return;
+    sendImmediate(row, { title: 'Delure', text, url: `${appUrl()}/${link || ''}`, tag: `delure-n-${nid}` })
+      .then((ok) => { if (ok) run('UPDATE notifications SET digested = 1 WHERE id = ?', [nid]); })
+      .catch((e) => console.error('[instant]', e.message));
+  } catch (e) { console.error('[instant]', e.message); }
+}
+
 function notify(userIds, text, link, nkey = null, exceptId = null) {
   for (const uid of new Set(userIds)) {
     if (!uid || uid === exceptId) continue;
+    let nid = null;
     try {
-      run('INSERT INTO notifications (user_id, text, link, nkey, created_at) VALUES (?,?,?,?,?)', [uid, text, link, nkey, now()]);
+      nid = run('INSERT INTO notifications (user_id, text, link, nkey, created_at) VALUES (?,?,?,?,?)', [uid, text, link, nkey, now()]).id;
     } catch { /* duplicitný nkey – už upozornené */ }
+    if (nid) instantMaybe(uid, nid, text, link, nkey);
   }
 }
 const deptUserIds = (dept, perm) =>
@@ -61,9 +74,11 @@ function notifyDm(recipientId, senderName, channelId) {
   const ex = get('SELECT * FROM notifications WHERE user_id = ? AND nkey = ?', [recipientId, nkey]);
   const unread = get('SELECT COUNT(*) AS n FROM messages m WHERE m.channel_id = ? AND m.user_id != ? AND m.id > COALESCE((SELECT last_read FROM channel_reads WHERE channel_id = ? AND user_id = ?), 0)', [channelId, recipientId, channelId, recipientId]).n;
   const text = unread > 4 ? `${senderName} vám poslal ${unread} nových správ` : unread > 1 ? `${senderName} vám poslal ${unread} nové správy` : `${senderName} vám poslal novú správu`;
-  if (!ex) run('INSERT INTO notifications (user_id, text, link, nkey, created_at) VALUES (?,?,?,?,?)', [recipientId, text, link, nkey, now()]);
-  else if (ex.read) run('UPDATE notifications SET text = ?, read = 0, digested = 0, created_at = ? WHERE id = ?', [text, now(), ex.id]);
-  else run('UPDATE notifications SET text = ? WHERE id = ?', [text, ex.id]);
+  let nid;
+  if (!ex) nid = run('INSERT INTO notifications (user_id, text, link, nkey, created_at) VALUES (?,?,?,?,?)', [recipientId, text, link, nkey, now()]).id;
+  else if (ex.read) { run('UPDATE notifications SET text = ?, read = 0, digested = 0, created_at = ? WHERE id = ?', [text, now(), ex.id]); nid = ex.id; }
+  else { run('UPDATE notifications SET text = ?, digested = 0 WHERE id = ?', [text, ex.id]); nid = ex.id; }
+  instantMaybe(recipientId, nid, text, link, nkey);
 }
 
 function mentions(text) {
@@ -578,6 +593,42 @@ function channelVisible(u, c) {
   const depts = jp(c.depts, []);
   return isAdmin(u) || !depts.length || depts.includes(u.dept);
 }
+// Príjemcovia správy v kanáli (všetci okrem odosielateľa, ktorí kanál vidia).
+function recipientsOf(c, senderId) {
+  if (c.kind === 'dm') {
+    return all('SELECT u.* FROM channel_members m JOIN users u ON u.id = m.user_id WHERE m.channel_id = ? AND u.id != ? AND u.active = 1', [c.id, senderId]);
+  }
+  return all('SELECT * FROM users WHERE active = 1 AND id != ?', [senderId]).filter((r) => channelVisible(publicUser(r), c));
+}
+function markDelivered(userId, channelId) {
+  const max = get('SELECT COALESCE(MAX(id), 0) AS m FROM messages WHERE channel_id = ?', [channelId]).m;
+  if (!max) return;
+  run('INSERT INTO channel_reads (channel_id, user_id, last_read, last_delivered) VALUES (?,?,0,?) ON CONFLICT(channel_id, user_id) DO UPDATE SET last_delivered = MAX(last_delivered, excluded.last_delivered)', [channelId, userId, max]);
+}
+function receiptsOf(c, senderId) {
+  return recipientsOf(c, senderId).map((r) => {
+    const cr = get('SELECT last_read, last_delivered FROM channel_reads WHERE channel_id = ? AND user_id = ?', [c.id, r.id]) || { last_read: 0, last_delivered: 0 };
+    return { id: r.id, read: cr.last_read, delivered: Math.max(cr.last_read, cr.last_delivered) };
+  });
+}
+
+// Dôležitá správa: oznámenie v aplikácii + okamžitý e-mail a push.
+function sendImportant(c, sender, msg) {
+  const preview = (msg.body || 'Súbor').replace(/\s+/g, ' ').slice(0, 140);
+  const where = c.kind === 'dm' ? 'priama správa' : `kanál ${c.name}`;
+  const title = `Dôležité od ${sender.name}`;
+  const link = `#/chat?ch=${c.id}`;
+  for (const r of recipientsOf(c, sender.id)) {
+    let nid = null;
+    try {
+      nid = run('INSERT INTO notifications (user_id, text, link, nkey, important, created_at) VALUES (?,?,?,?,1,?)', [r.id, `Dôležité od ${sender.name} (${where}): ${preview}`, link, `imp:${msg.id}`, now()]).id;
+    } catch { /* duplicita */ }
+    sendImmediate(r, { title: `${title} (${where})`, text: preview, url: `${appUrl()}/${link}`, tag: `delure-important-${msg.id}`, important: true })
+      .then((ok) => { if (ok && nid) run('UPDATE notifications SET digested = 1 WHERE id = ?', [nid]); })
+      .catch((e) => console.error('[important]', e.message));
+  }
+}
+
 app.get('/api/channels', (req, res) => {
   const out = [];
   for (const c of all('SELECT * FROM channels ORDER BY kind, id')) {
@@ -626,7 +677,7 @@ app.get('/api/channels/:id/messages', (req, res) => {
   if (rows.length) {
     run('INSERT INTO channel_reads (channel_id, user_id, last_read) VALUES (?,?,?) ON CONFLICT(channel_id, user_id) DO UPDATE SET last_read = MAX(last_read, excluded.last_read)', [c.id, req.user.id, rows[rows.length - 1].id]);
   }
-  res.json({ messages: expandAttachments(rows) });
+  res.json({ messages: expandAttachments(rows), recipients: receiptsOf(c, req.user.id) });
 });
 app.post('/api/channels/:id/messages', (req, res) => {
   const c = get('SELECT * FROM channels WHERE id = ?', [req.params.id]);
@@ -634,9 +685,11 @@ app.post('/api/channels/:id/messages', (req, res) => {
   const body = String(req.body.body || '').trim();
   const att = [...new Set((req.body.attachments || []).map(Number))].filter((id) => get('SELECT id FROM cloud_files WHERE id = ? AND user_id = ?', [id, req.user.id])).slice(0, 10);
   if (!body && !att.length) return bad(res, 'Napíšte správu alebo pripojte súbor.');
-  const r = run('INSERT INTO messages (channel_id, user_id, body, attachments, created_at) VALUES (?,?,?,?,?)', [c.id, req.user.id, body.slice(0, 4000), JSON.stringify(att), now()]);
+  const important = req.body.important ? 1 : 0;
+  const r = run('INSERT INTO messages (channel_id, user_id, body, attachments, important, created_at) VALUES (?,?,?,?,?,?)', [c.id, req.user.id, body.slice(0, 4000), JSON.stringify(att), important, now()]);
   run('INSERT INTO channel_reads (channel_id, user_id, last_read) VALUES (?,?,?) ON CONFLICT(channel_id, user_id) DO UPDATE SET last_read = excluded.last_read', [c.id, req.user.id, r.id]);
-  if (c.kind === 'dm') {
+  if (important) sendImportant(c, req.user, { id: r.id, body });
+  if (c.kind === 'dm' && !important) {
     const peer = get('SELECT user_id FROM channel_members WHERE channel_id = ? AND user_id != ?', [c.id, req.user.id])?.user_id;
     if (peer) notifyDm(peer, req.user.name, c.id);
   }
@@ -966,16 +1019,45 @@ app.delete('/api/documents/:id', need('documents'), (req, res) => {
 });
 
 // ───────────────────────── upozornenia mimo aplikácie ─────────────────────────
+const categoriesFor = (row) => {
+  const perms = publicUser(row).perms;
+  return CATEGORIES.filter((c) => !c.perm || perms[c.perm]).map((c) => ({ key: c.key, label: c.label, hint: c.hint, mode: prefFor(row, c.key) }));
+};
+function applyPrefs(userId, prefs) {
+  const row = get('SELECT notify_prefs FROM users WHERE id = ?', [userId]);
+  const cur = jp(row.notify_prefs, {});
+  for (const c of CATEGORIES) if (['instant', 'digest', 'off'].includes(prefs[c.key])) cur[c.key] = prefs[c.key];
+  run('UPDATE users SET notify_prefs = ? WHERE id = ?', [JSON.stringify(cur), userId]);
+}
 app.get('/api/notify/settings', (req, res) => {
-  const row = get('SELECT notify_email, email FROM users WHERE id = ?', [req.user.id]);
+  const row = get('SELECT * FROM users WHERE id = ?', [req.user.id]);
   res.json({
     email: !!row.notify_email, address: row.email || '', emailConfigured: !!emailMode(),
     vapidPublicKey: vapidPublicKey(), devices: get('SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?', [req.user.id]).n,
-    minutes: digestMinutes,
+    minutes: digestMinutes, categories: categoriesFor(row), locked: !!row.notify_locked,
   });
 });
 app.put('/api/notify/settings', (req, res) => {
-  run('UPDATE users SET notify_email = ? WHERE id = ?', [req.body.email ? 1 : 0, req.user.id]);
+  const row = get('SELECT notify_locked FROM users WHERE id = ?', [req.user.id]);
+  if (req.body.prefs && row.notify_locked) return bad(res, 'Nastavenie upozornení vám určil servisný admin. Zmeniť ho môže len on.', 403);
+  if ('email' in req.body) run('UPDATE users SET notify_email = ? WHERE id = ?', [req.body.email ? 1 : 0, req.user.id]);
+  if (req.body.prefs && typeof req.body.prefs === 'object') applyPrefs(req.user.id, req.body.prefs);
+  res.json({ ok: true });
+});
+// Servisný admin určuje iným, kedy im upozornenia chodia.
+app.get('/api/users/:id/notify', (req, res) => {
+  if (req.user.role !== 'superadmin') return bad(res, 'Toto môže robiť len servisný admin.', 403);
+  const row = get('SELECT * FROM users WHERE id = ?', [req.params.id]);
+  if (!row) return bad(res, 'Používateľ neexistuje.', 404);
+  res.json({ categories: categoriesFor(row), locked: !!row.notify_locked, minutes: digestMinutes, email: !!row.notify_email, hasAddress: !!row.email });
+});
+app.put('/api/users/:id/notify', (req, res) => {
+  if (req.user.role !== 'superadmin') return bad(res, 'Toto môže robiť len servisný admin.', 403);
+  const row = get('SELECT * FROM users WHERE id = ?', [req.params.id]);
+  if (!row) return bad(res, 'Používateľ neexistuje.', 404);
+  if (req.body.prefs && typeof req.body.prefs === 'object') applyPrefs(row.id, req.body.prefs);
+  if ('locked' in req.body) run('UPDATE users SET notify_locked = ? WHERE id = ?', [req.body.locked ? 1 : 0, row.id]);
+  logActivity(req.user, 'Nastavenie upozornení', `${row.username}: ${JSON.stringify(req.body)}`);
   res.json({ ok: true });
 });
 app.post('/api/notify/push', (req, res) => {
@@ -1012,6 +1094,7 @@ app.get('/api/poll', (req, res) => {
   let chat = 0;
   for (const c of all('SELECT * FROM channels')) {
     if (!channelVisible(u, c)) continue;
+    markDelivered(u.id, c.id);
     const lr = get('SELECT last_read FROM channel_reads WHERE channel_id = ? AND user_id = ?', [c.id, u.id])?.last_read || 0;
     chat += get('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND id > ? AND user_id != ?', [c.id, lr, u.id]).n;
   }
@@ -1020,6 +1103,7 @@ app.get('/api/poll', (req, res) => {
   res.json({
     notifications: get('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read = 0', [u.id]).n,
     chat, pending, waiting,
+    urgent: get('SELECT id, text, link FROM notifications WHERE user_id = ? AND read = 0 AND important = 1 ORDER BY id DESC LIMIT 1', [u.id]),
     rev: get('SELECT COALESCE(MAX(updated_at), \'\') AS r FROM tasks').r,
   });
 });
