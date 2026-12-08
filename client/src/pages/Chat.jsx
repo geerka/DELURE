@@ -197,6 +197,8 @@ export default function Chat() {
   const [recips, setRecips] = useState([]);
   const [replyTo, setReplyTo] = useState(null);
   const [typing, setTyping] = useState([]);
+  const [menu, setMenu] = useState(null);
+  const press = useRef({});
   const lastTyping = useRef(0);
   const [voiceSending, setVoiceSending] = useState(false);
   const [tick, setTick] = useState(0);
@@ -301,6 +303,22 @@ export default function Chat() {
     try { const { id } = await api('/channels/dm', { method: 'POST', body: { user_id: Number(uid) } }); setNewDm(false); await reloadChs(); setActive(id); } catch (e) { toast(e.message, 'err'); }
   };
 
+  const pressProps = (m) => ({
+    onTouchStart: (e) => {
+      if (e.touches.length !== 1 || e.target.closest('audio, a, button, summary')) return;
+      const t = e.touches[0]; press.current = { x: t.clientX, y: t.clientY };
+      clearTimeout(press.current.timer);
+      press.current.timer = setTimeout(() => { navigator.vibrate?.(12); setMenu(m); }, 450);
+    },
+    onTouchMove: (e) => { const t = e.touches[0]; if (Math.abs(t.clientX - press.current.x) > 10 || Math.abs(t.clientY - press.current.y) > 10) clearTimeout(press.current.timer); },
+    onTouchEnd: () => clearTimeout(press.current.timer),
+    onTouchCancel: () => clearTimeout(press.current.timer),
+    onContextMenu: (e) => { if (e.target.closest('audio, a')) return; e.preventDefault(); setMenu(m); },
+  });
+  const copyText = async (m) => {
+    const t = m.body || m.voice?.transcript || '';
+    try { await navigator.clipboard.writeText(t); toast('Skopírované.'); } catch { toast('Kopírovanie sa nepodarilo.', 'err'); }
+  };
   const startReply = (m) => { setReplyTo(m); setTimeout(() => ta.current?.focus(), 0); };
   const remove = async (m) => {
     if (!window.confirm('Zmazať túto správu pre všetkých?')) return;
@@ -361,7 +379,7 @@ export default function Chat() {
                 return (
                   <React.Fragment key={m.id}>
                     {sep}
-                    <div className={`msg ${m.important ? 'important' : ''} ${m.deleted ? 'gone' : ''}`} data-mid={m.id}>
+                    <div className={`msg ${m.important ? 'important' : ''} ${m.deleted ? 'gone' : ''} ${menu?.id === m.id ? 'picked' : ''}`} data-mid={m.id} {...(m.deleted ? {} : pressProps(m))}>
                       <Avatar user={u} size={32} />
                       {m.deleted ? <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small><div className="muted"><i>Správa bola zmazaná</i></div></div> : (<>
                       <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small>{m.reply && <button className="reply-quote" onClick={() => jumpTo(m.reply.id)}><b>{teamById[m.reply.user_id]?.name || 'Používateľ'}</b><span>{snippet(m.reply)}</span></button>}{m.important ? <span className="imp-tag">Dôležité</span> : null}{m.body && <div>{m.body.split(/(@[a-z0-9._-]+)/gi).map((p, i) => (p.startsWith('@') ? <span className="mention" key={i}>{p}</span> : p))}</div>}{m.voice && <VoiceMsg m={m} />}{m.files?.length > 0 && <div className="msg-files">{m.files.map((f) => <FileView key={f.id} f={f} />)}</div>}{m.user_id === me.id && <Receipt m={m} recips={recips} teamById={teamById} group={cur.kind === 'channel'} />}</div>
@@ -431,6 +449,17 @@ export default function Chat() {
           </>
         ) : <div className="empty" style={{ margin: 'auto' }}><strong>Vyberte kanál</strong><p>Alebo napíšte kolegovi priamo.</p></div>}
       </section>
+      {menu && (
+        <div className="sheet-back" onClick={() => setMenu(null)} role="presentation">
+          <div className="sheet" role="menu" aria-label="Akcie so správou" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-msg"><b>{teamById[menu.user_id]?.name}</b><span>{menu.body || (menu.voice ? '🎙 Hlasová správa' : '📎 Súbor')}</span></div>
+            <button role="menuitem" onClick={() => { startReply(menu); setMenu(null); }}><span className="ic">↩</span>Odpovedať</button>
+            {(menu.body || menu.voice?.transcript) && <button role="menuitem" onClick={() => { copyText(menu); setMenu(null); }}><span className="ic">⧉</span>Kopírovať text</button>}
+            {menu.user_id === me.id && Date.now() - new Date(menu.created_at).getTime() < 300000 && <button role="menuitem" className="danger" onClick={() => { const m = menu; setMenu(null); remove(m); }}><span className="ic">🗑</span>Odstrániť<small>do 5 min od odoslania</small></button>}
+            <button role="menuitem" className="cancel" onClick={() => setMenu(null)}>Zrušiť</button>
+          </div>
+        </div>
+      )}
       {newDm && (
         <Modal title="Nová priama správa" onClose={() => setNewDm(false)}>
           <ul className="list">
