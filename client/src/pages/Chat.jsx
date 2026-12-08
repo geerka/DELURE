@@ -521,7 +521,7 @@ export default function Chat() {
       if (e.touches.length !== 1 || e.target.closest('audio, a, button, summary')) return;
       const t = e.touches[0]; press.current = { x: t.clientX, y: t.clientY };
       clearTimeout(press.current.timer);
-      press.current.timer = setTimeout(() => { navigator.vibrate?.(12); setMenu(m); }, 450);
+      press.current.timer = setTimeout(() => { navigator.vibrate?.(12); window.getSelection?.()?.removeAllRanges(); setMenu(m); }, 450);
     },
     onTouchMove: (e) => { const t = e.touches[0]; if (Math.abs(t.clientX - press.current.x) > 10 || Math.abs(t.clientY - press.current.y) > 10) clearTimeout(press.current.timer); },
     onTouchEnd: () => clearTimeout(press.current.timer),
@@ -549,6 +549,13 @@ export default function Chat() {
     } catch (e) { toast(e.message, 'err'); }
   };
   const jumpTo = (id) => { const el = box.current?.querySelector(`[data-mid="${id}"]`); if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1400); } };
+  useEffect(() => {
+    // na dotykových zariadeniach dlhé podržanie otvára menu, nie označovanie textu
+    if (!window.matchMedia?.('(pointer: coarse)').matches) return undefined;
+    const block = (e) => { if (e.target?.closest?.('.msgs .msg')) e.preventDefault(); };
+    document.addEventListener('selectstart', block);
+    return () => document.removeEventListener('selectstart', block);
+  }, []);
   const jumped = useRef('');
   useEffect(() => {
     const id = route.query.m;
