@@ -1,6 +1,85 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { useApp, useLoad, PageHead, Field, Avatar, DeptTag, fmtEur, fmtH, monthLabel } from '../ui.jsx';
+
+const b64 = (s) => {
+  const pad = '='.repeat((4 - (s.length % 4)) % 4);
+  const raw = atob((s + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+};
+
+function Alerts() {
+  const { toast } = useApp();
+  const [s, , reload] = useLoad(() => api('/notify/settings'), []);
+  const [here, setHere] = useState(null); // či je toto zariadenie prihlásené
+  const [busy, setBusy] = useState(false);
+  const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const ios = /iphone|ipad/i.test(navigator.userAgent) && !window.matchMedia('(display-mode: standalone)').matches;
+
+  useEffect(() => {
+    if (!supported) return;
+    navigator.serviceWorker.getRegistration('/sw.js').then((r) => r?.pushManager.getSubscription()).then((sub) => setHere(!!sub && Notification.permission === 'granted')).catch(() => setHere(false));
+  }, [supported, s?.devices]);
+
+  if (!s) return null;
+  const toggleEmail = async (v) => { try { await api('/notify/settings', { method: 'PUT', body: { email: v } }); reload(); } catch (e) { toast(e.message, 'err'); } };
+  const enable = async () => {
+    setBusy(true);
+    try {
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      await navigator.serviceWorker.ready;
+      if ((await Notification.requestPermission()) !== 'granted') throw new Error('Prehliadač upozornenia nepovolil. Povoľte ich v nastaveniach stránky.');
+      const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(s.vapidPublicKey) });
+      await api('/notify/push', { method: 'POST', body: { subscription: sub.toJSON() } });
+      toast('Upozornenia na tomto zariadení sú zapnuté'); setHere(true); reload();
+    } catch (e) { toast(e.message, 'err'); }
+    setBusy(false);
+  };
+  const disable = async () => {
+    setBusy(true);
+    try {
+      const reg = await navigator.serviceWorker.getRegistration('/sw.js');
+      const sub = await reg?.pushManager.getSubscription();
+      if (sub) { await api('/notify/push', { method: 'DELETE', body: { endpoint: sub.endpoint } }); await sub.unsubscribe(); }
+      setHere(false); reload(); toast('Upozornenia na tomto zariadení sú vypnuté');
+    } catch (e) { toast(e.message, 'err'); }
+    setBusy(false);
+  };
+  const test = async () => { try { await api('/notify/test', { method: 'POST' }); toast('Skúšobné oznámenie odoslané'); } catch (e) { toast(e.message, 'err'); } };
+
+  return (
+    <section className="panel" style={{ gridColumn: '1 / -1' }}>
+      <div className="head"><h3>Upozornenia mimo aplikácie</h3></div>
+      <p className="muted" style={{ marginTop: 0 }}>
+        Ak sa na oznámenie v aplikácii nepozriete do {s.minutes} minút, pošleme vám jednu správu so všetkým, čo vám medzitým pribudlo. Obsahuje vždy aktuálny počet nových oznámení.
+      </p>
+      <div className="grid cols-2">
+        <div>
+          <label className="row" style={{ gap: 8 }}>
+            <input type="checkbox" style={{ width: 16, height: 16 }} checked={s.email} onChange={(e) => toggleEmail(e.target.checked)} />
+            <b>E-mail</b>
+          </label>
+          <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>
+            {!s.emailConfigured ? 'Odosielanie e-mailov nie je na serveri nastavené. Požiadajte servisného admina.' : s.address ? `Posielame na ${s.address}.` : 'Nemáte vyplnenú e-mailovú adresu. Doplňte ju vyššie v profile a uložte.'}
+          </p>
+        </div>
+        <div>
+          <div className="row" style={{ gap: 8 }}>
+            <b>Telefón alebo počítač (push)</b>
+            {here === true && <span className="chip ok">zapnuté tu</span>}
+          </div>
+          {!supported ? <p className="muted" style={{ margin: '4px 0 0', fontSize: 13 }}>{ios ? 'Na iPhone otvorte stránku v Safari, cez Zdieľať vyberte „Pridať na plochu“ a aplikáciu otvorte z plochy.' : 'Tento prehliadač upozornenia nepodporuje.'}</p> : (
+            <div className="row" style={{ marginTop: 6 }}>
+              {here ? <button className="btn ghost" onClick={disable} disabled={busy}>Vypnúť na tomto zariadení</button> : <button className="btn" onClick={enable} disabled={busy}>Zapnúť na tomto zariadení</button>}
+            </div>
+          )}
+          <p className="muted" style={{ margin: '6px 0 0', fontSize: 13 }}>Zariadení s upozorneniami: {s.devices}. Zapnite ich na každom zariadení zvlášť.</p>
+        </div>
+      </div>
+      <div className="row end" style={{ marginTop: 12 }}><button className="btn ghost" onClick={test}>Poslať skúšobné oznámenie</button></div>
+    </section>
+  );
+}
 
 export default function Me() {
   const { me, depts, toast, reloadBoot } = useApp();
@@ -36,6 +115,7 @@ export default function Me() {
             <div className="row end"><button className="btn" onClick={savePw} disabled={!pw.current || pw.next.length < 8}>Zmeniť heslo</button></div>
           </div>
         </section>
+        <Alerts />
         {pay?.payroll?.length > 0 && (
           <section className="panel" style={{ gridColumn: '1 / -1' }}>
             <div className="head"><h3>Moje výplaty</h3></div>

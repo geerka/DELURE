@@ -258,6 +258,19 @@ CREATE INDEX IF NOT EXISTS ix_tasks_status ON tasks(status, position);
 
 sqlite.exec(SCHEMA);
 
+// ── Migrácie pre už existujúce databázy ──
+const hasCol = (table, col) => all(`PRAGMA table_info(${table})`).some((c) => c.name === col);
+if (!hasCol('notifications', 'digested')) sqlite.exec('ALTER TABLE notifications ADD COLUMN digested INTEGER NOT NULL DEFAULT 0');
+if (!hasCol('users', 'notify_email')) sqlite.exec('ALTER TABLE users ADD COLUMN notify_email INTEGER NOT NULL DEFAULT 1');
+sqlite.exec(`CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  created_at TEXT NOT NULL
+)`);
+
 export function getSetting(key) {
   return get('SELECT value FROM settings WHERE key = ?', [key])?.value ?? null;
 }

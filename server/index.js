@@ -11,6 +11,7 @@ import {
   COOKIE, DEPTS, PERMISSIONS, defaultPerms,
 } from './auth.js';
 import { seedDefaults, seedDemo } from './seed.js';
+import { startDigest, sendTest, vapidPublicKey, emailMode, digestMinutes } from './notify.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -47,6 +48,21 @@ const deptUserIds = (dept, perm) =>
     .filter((u) => (u.dept === dept || u.role !== 'member') && (!perm || u.perms[perm]))
     .map((u) => u.id);
 const usersWith = (perm) => all('SELECT * FROM users WHERE active = 1').map(publicUser).filter((u) => u.perms[perm]).map((u) => u.id);
+
+// Označí oznámenia s daným odkazom ako prečítané (používateľ sa na vec pozrel).
+const markSeen = (userId, link) => run('UPDATE notifications SET read = 1 WHERE user_id = ? AND read = 0 AND link = ?', [userId, link]);
+
+// Priama správa: jedno oznámenie na rozhovor, ktoré sa priebežne aktualizuje.
+function notifyDm(recipientId, senderName, channelId) {
+  const nkey = `dm:${channelId}`;
+  const link = `#/chat?ch=${channelId}`;
+  const ex = get('SELECT * FROM notifications WHERE user_id = ? AND nkey = ?', [recipientId, nkey]);
+  const unread = get('SELECT COUNT(*) AS n FROM messages m WHERE m.channel_id = ? AND m.user_id != ? AND m.id > COALESCE((SELECT last_read FROM channel_reads WHERE channel_id = ? AND user_id = ?), 0)', [channelId, recipientId, channelId, recipientId]).n;
+  const text = unread > 4 ? `${senderName} vám poslal ${unread} nových správ` : unread > 1 ? `${senderName} vám poslal ${unread} nové správy` : `${senderName} vám poslal novú správu`;
+  if (!ex) run('INSERT INTO notifications (user_id, text, link, nkey, created_at) VALUES (?,?,?,?,?)', [recipientId, text, link, nkey, now()]);
+  else if (ex.read) run('UPDATE notifications SET text = ?, read = 0, digested = 0, created_at = ? WHERE id = ?', [text, now(), ex.id]);
+  else run('UPDATE notifications SET text = ? WHERE id = ?', [text, ex.id]);
+}
 
 function mentions(text) {
   const out = [];
@@ -261,6 +277,7 @@ app.post('/api/tasks/reorder', (req, res) => {
 app.get('/api/tasks/:id', (req, res) => {
   const t = get(`${TASK_SQL} WHERE t.id = ?`, [req.params.id]);
   if (!t || !canSeeTask(req.user, t)) return bad(res, 'Úloha neexistuje.', 404);
+  markSeen(req.user.id, `#/board?task=${t.id}`);
   res.json({
     task: taskOut(t),
     comments: all('SELECT * FROM comments WHERE task_id = ? ORDER BY id', [t.id]),
@@ -403,6 +420,7 @@ app.delete('/api/worklogs/:id', (req, res) => {
 // ───────────────────────── kalendár ─────────────────────────
 const EVENT_TYPES = ['vacation', 'sick', 'training', 'trip', 'interview', 'meeting', 'deadline', 'other'];
 app.get('/api/events', (req, res) => {
+  markSeen(req.user.id, '#/calendar');
   const from = req.query.from || '0000-00-00';
   const to = req.query.to || '9999-99-99';
   res.json({
@@ -490,6 +508,8 @@ app.get('/api/channels/:id/messages', (req, res) => {
   const rows = after
     ? all('SELECT * FROM messages WHERE channel_id = ? AND id > ? ORDER BY id', [c.id, after])
     : all('SELECT * FROM (SELECT * FROM messages WHERE channel_id = ? ORDER BY id DESC LIMIT 100) ORDER BY id', [c.id]);
+  markSeen(req.user.id, `#/chat?ch=${c.id}`);
+  run('UPDATE notifications SET read = 1 WHERE user_id = ? AND nkey = ?', [req.user.id, `dm:${c.id}`]);
   if (rows.length) {
     run('INSERT INTO channel_reads (channel_id, user_id, last_read) VALUES (?,?,?) ON CONFLICT(channel_id, user_id) DO UPDATE SET last_read = MAX(last_read, excluded.last_read)', [c.id, req.user.id, rows[rows.length - 1].id]);
   }
@@ -502,6 +522,10 @@ app.post('/api/channels/:id/messages', (req, res) => {
   if (!body) return bad(res, 'Napíšte správu.');
   const r = run('INSERT INTO messages (channel_id, user_id, body, created_at) VALUES (?,?,?,?)', [c.id, req.user.id, body.slice(0, 4000), now()]);
   run('INSERT INTO channel_reads (channel_id, user_id, last_read) VALUES (?,?,?) ON CONFLICT(channel_id, user_id) DO UPDATE SET last_read = excluded.last_read', [c.id, req.user.id, r.id]);
+  if (c.kind === 'dm') {
+    const peer = get('SELECT user_id FROM channel_members WHERE channel_id = ? AND user_id != ?', [c.id, req.user.id])?.user_id;
+    if (peer) notifyDm(peer, req.user.name, c.id);
+  }
   notify(mentions(body).filter((id) => { const u = get('SELECT * FROM users WHERE id = ?', [id]); return u && channelVisible(publicUser(u), c); }),
     `${req.user.name} vás spomenul v chate`, `#/chat?ch=${c.id}`, null, req.user.id);
   res.json({ message: get('SELECT * FROM messages WHERE id = ?', [r.id]) });
@@ -522,6 +546,7 @@ const canDecide = (u, r) => isAdmin(u) || (u.perms.approve && u.dept === r.appro
 const reqOut = (r) => ({ ...r, data: jp(r.data, {}) });
 
 app.get('/api/requests', (req, res) => {
+  markSeen(req.user.id, '#/requests');
   const rows = all('SELECT * FROM requests ORDER BY (status = \'pending\') DESC, id DESC').map(reqOut)
     .filter((r) => r.requester_id === req.user.id || canDecide(req.user, r) || req.user.perms.approve);
   res.json({ requests: rows, types: REQUEST_TYPES });
@@ -599,6 +624,7 @@ app.post('/api/requests/:id/decide', (req, res) => {
 // ───────────────────────── financie ─────────────────────────
 const FIN_STATUS = ['new', 'review', 'approved', 'paid', 'rejected'];
 app.get('/api/finance', need('finance'), (req, res) => {
+  markSeen(req.user.id, '#/finance');
   const out = {
     items: all('SELECT * FROM finance_items ORDER BY COALESCE(day, substr(created_at, 1, 10)) DESC, id DESC'),
     budgets: jp(getSetting('budgets'), {}),
@@ -722,6 +748,7 @@ app.delete('/api/payroll/:id', need('payroll'), (req, res) => {
 
 // ───────────────────────── ľudia (HR) ─────────────────────────
 app.get('/api/people', need('people'), (req, res) => {
+  markSeen(req.user.id, '#/people');
   const people = all('SELECT * FROM people ORDER BY (status = \'left\'), name').map((p) => {
     const o = { ...p, certs: all('SELECT * FROM certs WHERE person_id = ? ORDER BY valid_to', [p.id]), nfiles: get("SELECT COUNT(*) AS n FROM files WHERE kind = 'person' AND ref_id = ?", [p.id]).n };
     if (!req.user.perms.payroll) delete o.hourly_rate;
@@ -824,6 +851,36 @@ app.delete('/api/documents/:id', need('documents'), (req, res) => {
   res.json({ ok: true });
 });
 
+// ───────────────────────── upozornenia mimo aplikácie ─────────────────────────
+app.get('/api/notify/settings', (req, res) => {
+  const row = get('SELECT notify_email, email FROM users WHERE id = ?', [req.user.id]);
+  res.json({
+    email: !!row.notify_email, address: row.email || '', emailConfigured: !!emailMode(),
+    vapidPublicKey: vapidPublicKey(), devices: get('SELECT COUNT(*) AS n FROM push_subscriptions WHERE user_id = ?', [req.user.id]).n,
+    minutes: digestMinutes,
+  });
+});
+app.put('/api/notify/settings', (req, res) => {
+  run('UPDATE users SET notify_email = ? WHERE id = ?', [req.body.email ? 1 : 0, req.user.id]);
+  res.json({ ok: true });
+});
+app.post('/api/notify/push', (req, res) => {
+  const s = req.body.subscription;
+  if (!s?.endpoint || !s?.keys?.p256dh || !s?.keys?.auth) return bad(res, 'Neplatné prihlásenie zariadenia.');
+  run('INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, created_at) VALUES (?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth', [req.user.id, s.endpoint, s.keys.p256dh, s.keys.auth, now()]);
+  res.json({ ok: true });
+});
+app.delete('/api/notify/push', (req, res) => {
+  run('DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?', [req.user.id, req.body.endpoint || '']);
+  res.json({ ok: true });
+});
+app.post('/api/notify/test', async (req, res) => {
+  const r = await sendTest(req.user);
+  if (!r.attempted) return bad(res, 'Nemáte zapnutý žiadny kanál. Zapnite e-mail (s vyplnenou adresou) alebo upozornenia na tomto zariadení.');
+  if (!r.delivered) return bad(res, 'Odoslanie zlyhalo. Skontrolujte nastavenie e-mailu na serveri.');
+  res.json({ ok: true });
+});
+
 // ───────────────────────── oznámenia, prehľad, hľadanie ─────────────────────────
 app.get('/api/notifications', (req, res) => {
   res.json({
@@ -914,6 +971,7 @@ function dailyJob() {
     }
   } catch (e) { console.error('[daily]', e.message); }
 }
+startDigest();
 dailyJob();
 setInterval(dailyJob, 60 * 60 * 1000).unref();
 

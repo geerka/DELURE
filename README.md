@@ -60,6 +60,14 @@ Aplikácia používa SQLite (vstavané `node:sqlite`, žiadna externá databáza
 
 Dôležité: používajte jednu inštanciu služby (SQLite sa nezdieľa medzi viacerými kontajnermi). Zálohujte Volume, napr. cez Railway backups alebo kópiu súboru `/data/spojka.db` a priečinka `/data/files`.
 
+## Upozornenia mimo aplikácie (e-mail a telefón)
+
+Ak sa používateľ na oznámenie v aplikácii nepozrie do 30 minút (`DIGEST_MINUTES`), dostane **jednu** správu so všetkým, čo mu medzitým pribudlo, vždy s aktuálnym počtom. Oznámenie sa za „videné“ považuje, keď otvorí danú úlohu, chat alebo stránku, alebo keď naň klikne v zvončeku. Podľa toho sa mu už neposiela.
+
+- **E-mail:** nastavte na Railway `RESEND_API_KEY` a `MAIL_FROM` (odporúčané, funguje cez HTTPS), alebo `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM`. Railway na nižších plánoch blokuje SMTP porty. Používateľ musí mať vyplnený e-mail v profile.
+- **Telefón a počítač (push):** každý používateľ si v **Môj profil → Upozornenia mimo aplikácie** zapne upozornenia na svojom zariadení. Kľúče sa vytvoria samy. Na iPhone treba stránku najprv v Safari pridať na plochu. Vyžaduje HTTPS (Railway ho má).
+- V profile je tlačidlo **Poslať skúšobné oznámenie**.
+
 ## Poznámky
 
 - Výplaty a odvody sú informatívne. Daň a odvody musí vypočítať účtovník alebo mzdový softvér. Sadzba odvodov zamestnávateľa sa dá upraviť v časti Výplaty.
