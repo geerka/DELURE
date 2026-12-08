@@ -258,6 +258,21 @@ const typingLabel = (list, teamById) => {
   return names.length > 3 ? 'Niekoľko ľudí píše' : `${names.join(', ')} ${names.length > 1 ? 'píšu' : 'píše'}`;
 };
 
+const EMOJIS = ['👍', '❤️'];
+function Reactions({ m, me, teamById, onToggle }) {
+  const groups = EMOJIS.map((e) => ({ e, users: m.reactions.filter((r) => r.emoji === e).map((r) => r.user_id) })).filter((g) => g.users.length);
+  return (
+    <div className="reacts">
+      {groups.map((g) => (
+        <button key={g.e} className={`react ${g.users.includes(me.id) ? 'mine' : ''}`} onClick={() => onToggle(g.e)}
+          title={g.users.map((id) => teamById[id]?.name).filter(Boolean).join(', ')} aria-label={`${g.e} ${g.users.length}`}>
+          <span>{g.e}</span><b>{g.users.length}</b>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 const timeOf = (s) => { const d = new Date(s); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
 function NewChannel({ onClose, onDone }) {
@@ -325,6 +340,7 @@ export default function Chat() {
         canServerRef.current = !!d.transcribe; setCanServer(!!d.transcribe);
         if (d.voices?.length) setMsgs((m) => (m.some((x) => x.voice && d.voices.some((v) => v.id === x.id && (v.transcript !== x.voice.transcript || v.expired !== x.voice.expired || v.state !== x.voice.state)))
           ? m.map((x) => { const v = x.voice && d.voices.find((y) => y.id === x.id); return v ? { ...x, voice: { ...x.voice, transcript: v.transcript, expired: v.expired, state: v.state } } : x; }) : m));
+        if (d.reacts) setMsgs((m) => { let ch = false; const n = m.map((x) => { const r = d.reacts[x.id] || []; if (JSON.stringify(r) !== JSON.stringify(x.reactions || [])) { ch = true; return { ...x, reactions: r }; } return x; }); return ch ? n : m; });
         if (d.edited?.length) setMsgs((m) => (m.some((x) => d.edited.some((e) => e.id === x.id && (e.body !== x.body || e.edited_at !== x.edited_at)))
           ? m.map((x) => { const e = d.edited.find((y) => y.id === x.id); return e ? { ...x, body: e.body, edited_at: e.edited_at } : x; }) : m));
         if (d.deleted?.length) setMsgs((m) => (m.some((x) => d.deleted.includes(x.id) && !x.deleted) ? m.map((x) => (d.deleted.includes(x.id) ? { ...x, deleted: 1, body: '', files: [], important: 0, reply: null } : x)) : m));
@@ -439,6 +455,11 @@ export default function Chat() {
     const t = m.body || m.voice?.transcript || '';
     try { await navigator.clipboard.writeText(t); toast('Skopírované.'); } catch { toast('Kopírovanie sa nepodarilo.', 'err'); }
   };
+  const react = async (m, emoji) => {
+    setMenu(null);
+    setMsgs((l) => l.map((x) => { if (x.id !== m.id) return x; const rs = x.reactions || []; const mine = rs.find((r) => r.user_id === me.id); const rest = rs.filter((r) => r.user_id !== me.id); return { ...x, reactions: mine?.emoji === emoji ? rest : [...rest, { user_id: me.id, emoji }] }; }));
+    try { const d = await api(`/channels/${active}/messages/${m.id}/react`, { method: 'POST', body: { emoji } }); setMsgs((l) => l.map((x) => (x.id === m.id ? { ...x, reactions: d.reactions } : x))); } catch (e) { toast(e.message, 'err'); }
+  };
   const canEdit = (m) => m.user_id === me.id && !m.voice && !m.deleted && Date.now() - new Date(m.created_at).getTime() < 300000;
   const startEdit = (m) => { setEditing(m); setReplyTo(null); setText(m.body || ''); setTimeout(() => ta.current?.focus(), 0); };
   const startReply = (m) => { setReplyTo(m); setTimeout(() => ta.current?.focus(), 0); };
@@ -504,8 +525,9 @@ export default function Chat() {
                     <div className={`msg ${m.important ? 'important' : ''} ${m.deleted ? 'gone' : ''} ${menu?.id === m.id ? 'picked' : ''}`} data-mid={m.id} {...(m.deleted ? {} : pressProps(m))}>
                       <Avatar user={u} size={32} />
                       {m.deleted ? <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small><div className="muted"><i>Správa bola zmazaná</i></div></div> : (<>
-                      <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small>{m.edited_at && <small className="edited">upravené</small>}{m.reply && <button className="reply-quote" onClick={() => jumpTo(m.reply.id)}><b>{teamById[m.reply.user_id]?.name || 'Používateľ'}</b><span>{snippet(m.reply)}</span></button>}{m.important ? <span className="imp-tag">Dôležité</span> : null}{m.body && <div>{m.body.split(/(@[a-z0-9._-]+)/gi).map((p, i) => (p.startsWith('@') ? <span className="mention" key={i}>{p}</span> : p))}</div>}{m.voice && <VoiceMsg m={m} mine={m.user_id === me.id} canServer={canServer} />}{m.files?.length > 0 && <div className="msg-files">{m.files.map((f) => <FileView key={f.id} f={f} />)}</div>}{m.user_id === me.id && <Receipt m={m} recips={recips} teamById={teamById} group={cur.kind === 'channel'} />}</div>
+                      <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small>{m.edited_at && <small className="edited">upravené</small>}{m.reply && <button className="reply-quote" onClick={() => jumpTo(m.reply.id)}><b>{teamById[m.reply.user_id]?.name || 'Používateľ'}</b><span>{snippet(m.reply)}</span></button>}{m.important ? <span className="imp-tag">Dôležité</span> : null}{m.body && <div>{m.body.split(/(@[a-z0-9._-]+)/gi).map((p, i) => (p.startsWith('@') ? <span className="mention" key={i}>{p}</span> : p))}</div>}{m.voice && <VoiceMsg m={m} mine={m.user_id === me.id} canServer={canServer} />}{m.files?.length > 0 && <div className="msg-files">{m.files.map((f) => <FileView key={f.id} f={f} />)}</div>}{m.reactions?.length > 0 && <Reactions m={m} me={me} teamById={teamById} onToggle={(e) => react(m, e)} />}{m.user_id === me.id && <Receipt m={m} recips={recips} teamById={teamById} group={cur.kind === 'channel'} />}</div>
                       <div className="msg-actions">
+                        {EMOJIS.map((e) => <button key={e} className="icon-btn" title="Reagovať" aria-label={`Reagovať ${e}`} onClick={() => react(m, e)}>{e}</button>)}
                         <button className="icon-btn" title="Odpovedať" aria-label="Odpovedať na správu" onClick={() => startReply(m)}>↩</button>
                         {canEdit(m) && <button className="icon-btn" title="Upraviť (do 5 minút od odoslania)" aria-label="Upraviť správu" onClick={() => startEdit(m)}>✎</button>}
                         {m.user_id === me.id && Date.now() - new Date(m.created_at).getTime() < 300000 && <button className="icon-btn" title="Zmazať (do 5 minút od odoslania)" aria-label="Zmazať správu" onClick={() => remove(m)}>🗑</button>}
@@ -582,6 +604,9 @@ export default function Chat() {
       {menu && (
         <div className="sheet-back" onClick={() => setMenu(null)} role="presentation">
           <div className="sheet" role="menu" aria-label="Akcie so správou" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-react" role="group" aria-label="Reakcia">
+              {EMOJIS.map((e) => <button key={e} role="menuitem" className={menu.reactions?.some((r) => r.user_id === me.id && r.emoji === e) ? 'on' : ''} onClick={() => react(menu, e)} aria-label={`Reagovať ${e}`}>{e}</button>)}
+            </div>
             <div className="sheet-msg"><b>{teamById[menu.user_id]?.name}</b><span>{menu.body || (menu.voice ? '🎙 Hlasová správa' : '📎 Súbor')}</span></div>
             <button role="menuitem" onClick={() => { startReply(menu); setMenu(null); }}><span className="ic">↩</span>Odpovedať</button>
             {canEdit(menu) && <button role="menuitem" onClick={() => { startEdit(menu); setMenu(null); }}><span className="ic">✎</span>Upraviť<small>do 5 min od odoslania</small></button>}

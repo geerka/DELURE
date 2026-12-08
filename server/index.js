@@ -147,6 +147,9 @@ const usedBytes = (uid) => get('SELECT COALESCE(SUM(size), 0) AS s FROM cloud_fi
 const cleanName = (s) => String(s || 'súbor').replace(/[\\/\u0000-\u001f<>:"|?*]/g, '_').trim().slice(0, 200) || 'súbor';
 const cleanFolder = (s) => String(s || '').replace(/[\\/\u0000-\u001f<>:"|?*]/g, '_').trim().slice(0, 60);
 
+const REACTIONS = ['👍', '❤️'];
+const reactionsOf = (id) => all('SELECT user_id, emoji FROM message_reactions WHERE message_id = ? ORDER BY created_at', [id]);
+
 function expandAttachments(rows) {
   return rows.map((m) => {
     const ids = jp(m.attachments, []);
@@ -161,7 +164,7 @@ function expandAttachments(rows) {
       const r = get('SELECT id, user_id, body, attachments, deleted, audio_secs FROM messages WHERE id = ? AND channel_id = ?', [m.reply_to, m.channel_id]);
       if (r) reply = { id: r.id, user_id: r.user_id, deleted: !!r.deleted, body: r.deleted ? '' : r.body.slice(0, 140), files: r.deleted ? 0 : jp(r.attachments, []).length, voice: !r.deleted && r.audio_secs != null };
     }
-    return { ...rest, files, reply };
+    return { ...rest, files, reply, reactions: reactionsOf(m.id) };
   });
 }
 
@@ -702,7 +705,9 @@ app.get('/api/channels/:id/messages', (req, res) => {
   const voices = all('SELECT id, transcript, audio_file, transcript_state FROM (SELECT id, transcript, audio_file, audio_secs, transcript_state FROM messages WHERE channel_id = ? ORDER BY id DESC LIMIT 100) WHERE audio_secs IS NOT NULL', [c.id])
     .map((v) => ({ id: v.id, transcript: v.transcript || '', expired: !v.audio_file, state: v.transcript_state }));
   const edited = all('SELECT id, body, edited_at FROM (SELECT id, body, edited_at, deleted FROM messages WHERE channel_id = ? ORDER BY id DESC LIMIT 100) WHERE edited_at IS NOT NULL AND deleted = 0', [c.id]);
-  res.json({ messages: expandAttachments(rows), recipients: receiptsOf(c, req.user.id), deleted, voices, edited, typing: typingIn(c.id, req.user.id), transcribe: !!transcriber() });
+  const reacts = {};
+  for (const r of all('SELECT message_id, user_id, emoji FROM message_reactions WHERE message_id IN (SELECT id FROM (SELECT id FROM messages WHERE channel_id = ? ORDER BY id DESC LIMIT 100)) ORDER BY created_at', [c.id])) (reacts[r.message_id] ||= []).push({ user_id: r.user_id, emoji: r.emoji });
+  res.json({ messages: expandAttachments(rows), recipients: receiptsOf(c, req.user.id), deleted, voices, edited, reacts, typing: typingIn(c.id, req.user.id), transcribe: !!transcriber() });
 });
 // ───────── indikátor písania ─────────
 const typingMap = new Map(); // channelId -> Map(userId -> { ts, kind })
@@ -823,6 +828,18 @@ setInterval(purgeVoice, 10 * 60 * 1000).unref();
 purgeVoice();
 run("UPDATE messages SET transcript_state = 'failed' WHERE transcript_state = 'pending'");
 
+app.post('/api/channels/:id/messages/:mid/react', (req, res) => {
+  const c = get('SELECT * FROM channels WHERE id = ?', [req.params.id]);
+  if (!c || !channelVisible(req.user, c)) return bad(res, 'Kanál neexistuje.', 404);
+  const m = get('SELECT * FROM messages WHERE id = ? AND channel_id = ?', [req.params.mid, c.id]);
+  if (!m || m.deleted) return bad(res, 'Správa neexistuje.', 404);
+  const emoji = String(req.body.emoji || '');
+  if (!REACTIONS.includes(emoji)) return bad(res, 'Nepodporovaná reakcia.');
+  const cur = get('SELECT emoji FROM message_reactions WHERE message_id = ? AND user_id = ?', [m.id, req.user.id]);
+  if (cur?.emoji === emoji) run('DELETE FROM message_reactions WHERE message_id = ? AND user_id = ?', [m.id, req.user.id]);
+  else run('INSERT INTO message_reactions (message_id, user_id, emoji, created_at) VALUES (?,?,?,?) ON CONFLICT(message_id, user_id) DO UPDATE SET emoji = excluded.emoji, created_at = excluded.created_at', [m.id, req.user.id, emoji, now()]);
+  res.json({ reactions: reactionsOf(m.id) });
+});
 app.patch('/api/channels/:id/messages/:mid', (req, res) => {
   const c = get('SELECT * FROM channels WHERE id = ?', [req.params.id]);
   if (!c || !channelVisible(req.user, c)) return bad(res, 'Kanál neexistuje.', 404);
@@ -846,6 +863,7 @@ app.delete('/api/channels/:id/messages/:mid', (req, res) => {
   if (Date.now() - new Date(m.created_at).getTime() > 5 * 60 * 1000) return bad(res, 'Správu je možné zmazať len do 5 minút od odoslania.', 403);
   if (m.audio_file) fs.rmSync(path.join(FILES_DIR, m.audio_file), { force: true });
   run("UPDATE messages SET deleted = 1, body = '', attachments = '[]', important = 0, audio_file = NULL, audio_secs = NULL, audio_peaks = NULL, transcript = NULL WHERE id = ?", [m.id]);
+  run('DELETE FROM message_reactions WHERE message_id = ?', [m.id]);
   res.json({ ok: true });
 });
 app.post('/api/channels/:id/messages', (req, res) => {

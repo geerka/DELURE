@@ -71,6 +71,7 @@ Ak sa používateľ na oznámenie v aplikácii nepozrie do 30 minút (`DIGEST_MI
 - **Nastavenie pre iných:** servisný admin to vie nastaviť aj ostatným (**Používatelia → upraviť človeka → Upozornenia**) a môže nastavenie **zamknúť**, aby si ho človek nemohol zmeniť.
 - **Dôležité správy:** v chate napíšte `/dôležité text`. Príjemcom príde upozornenie **hneď** (aj e-mail a push), v aplikácii červený pruh.
 - **Odpovede a mazanie:** na mobile a tablete podržte prst na správe a ukáže sa menu (Odpovedať, Kopírovať text, Odstrániť); na počítači stačí nabehnúť myšou alebo kliknúť pravým tlačidlom. Pri správe sa po nabehnutí myšou ukáže ↩ **Odpovedať** (na svoju aj cudziu; citácia sa zobrazí nad správou a kliknutím na ňu sa skočí na pôvodnú). Vlastnú správu možno do 5 minút od odoslania **upraviť** (ukáže sa „upravené“) alebo **zmazať**, všetkým sa zobrazí „Správa bola zmazaná“.
+- **Reakcie:** 👍 a ❤️ na ľubovoľnú správu (hore v menu po podržaní, na počítači tlačidlá pri správe). Pod správou sa ukážu s počtom; ťuknutím na vlastnú reakciu ju zrušíte, a keď idete na druhú, prepne sa. Kto reagoval, vidno po nabehnutí myšou.
 - **Doručené a prečítané:** pri správach je ✓ odoslané, ✓✓ doručené, modré ✓✓ prečítané; v skupine je vidno, kto správu prečítal.
 
 ## Súbory v chate a osobný cloud
