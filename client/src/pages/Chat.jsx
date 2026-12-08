@@ -17,7 +17,7 @@ function Lightbox({ f }) {
   return (
     <>
       <button type="button" className="img-btn" onClick={() => setOpen(true)} title={f.name} aria-label={`Zväčšiť obrázok ${f.name}`}>
-        <img className="msg-img" src={src} alt={f.name} loading="lazy" />
+        <img className="msg-img" src={src} alt={f.name} decoding="async" />
       </button>
       {open && (
         <div className="lightbox" role="dialog" aria-modal="true" aria-label={f.name} onClick={close}>
@@ -357,7 +357,7 @@ export default function Chat() {
 
   useEffect(() => { const id = setInterval(() => setTick((t) => t + 1), 15000); return () => clearInterval(id); }, []);
   useEffect(() => { setReplyTo(null); setEditing(null); }, [active]);
-  useEffect(() => { if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight; }, [msgs]);
+  useEffect(() => { if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight; }, [msgs, typing.length, replyTo, editing]);
 
   const addFiles = (list) => {
     const items = [...list].map((file) => ({ key: `${file.name}-${file.size}-${Math.random()}`, file, progress: 0 }));
