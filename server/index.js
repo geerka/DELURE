@@ -147,6 +147,15 @@ const usedBytes = (uid) => get('SELECT COALESCE(SUM(size), 0) AS s FROM cloud_fi
 const cleanName = (s) => String(s || 'súbor').replace(/[\\/\u0000-\u001f<>:"|?*]/g, '_').trim().slice(0, 200) || 'súbor';
 const cleanFolder = (s) => String(s || '').replace(/[\\/\u0000-\u001f<>:"|?*]/g, '_').trim().slice(0, 60);
 
+function pollOf(messageId) {
+  const p = get('SELECT * FROM polls WHERE message_id = ?', [messageId]);
+  if (!p) return null;
+  const votes = all('SELECT option_id, user_id FROM poll_votes WHERE poll_id = ? ORDER BY created_at', [p.id]);
+  return {
+    id: p.id, question: p.question, multi: !!p.multi, closed: !!p.closed, created_by: p.created_by,
+    options: all('SELECT id, text FROM poll_options WHERE poll_id = ? ORDER BY position, id', [p.id]).map((o) => ({ ...o, votes: votes.filter((v) => v.option_id === o.id).map((v) => v.user_id) })),
+  };
+}
 const REACTIONS = ['👍', '❤️'];
 const reactionsOf = (id) => all('SELECT user_id, emoji FROM message_reactions WHERE message_id = ? ORDER BY created_at', [id]);
 
@@ -162,9 +171,9 @@ function expandAttachments(rows) {
     let reply = null;
     if (m.reply_to && !m.deleted) {
       const r = get('SELECT id, user_id, body, attachments, deleted, audio_secs FROM messages WHERE id = ? AND channel_id = ?', [m.reply_to, m.channel_id]);
-      if (r) reply = { id: r.id, user_id: r.user_id, deleted: !!r.deleted, body: r.deleted ? '' : r.body.slice(0, 140), files: r.deleted ? 0 : jp(r.attachments, []).length, voice: !r.deleted && r.audio_secs != null };
+      if (r) reply = { id: r.id, user_id: r.user_id, deleted: !!r.deleted, body: r.deleted ? '' : r.body.slice(0, 140), files: r.deleted ? 0 : jp(r.attachments, []).length, voice: !r.deleted && r.audio_secs != null, poll: !r.deleted && !!get('SELECT 1 AS x FROM polls WHERE message_id = ?', [r.id]) };
     }
-    return { ...rest, files, reply, reactions: reactionsOf(m.id) };
+    return { ...rest, files, reply, reactions: reactionsOf(m.id), poll: pollOf(m.id) };
   });
 }
 
@@ -665,7 +674,7 @@ app.get('/api/channels', (req, res) => {
       peer = get('SELECT user_id FROM channel_members WHERE channel_id = ? AND user_id != ?', [c.id, req.user.id])?.user_id;
       name = get('SELECT name FROM users WHERE id = ?', [peer])?.name || 'Priamy rozhovor';
     }
-    out.push({ id: c.id, name, kind: c.kind, depts: jp(c.depts, []), peer, unread, last: last ? { body: last.deleted ? 'správa bola zmazaná' : last.body || (last.audio_secs != null ? '🎙 Hlasová správa' : '📎 Súbor'), user_name: last.user_name, created_at: last.created_at } : null });
+    out.push({ id: c.id, name, kind: c.kind, depts: jp(c.depts, []), peer, unread, last: last ? { body: last.deleted ? 'správa bola zmazaná' : last.body || (last.audio_secs != null ? '🎙 Hlasová správa' : get('SELECT question FROM polls WHERE message_id = ?', [last.id]) ? `📊 ${get('SELECT question FROM polls WHERE message_id = ?', [last.id]).question}` : '📎 Súbor'), user_name: last.user_name, created_at: last.created_at } : null });
   }
   res.json({ channels: out });
 });
@@ -708,7 +717,9 @@ app.get('/api/channels/:id/messages', (req, res) => {
   const edited = all('SELECT id, body, edited_at FROM (SELECT id, body, edited_at, deleted FROM messages WHERE channel_id = ? ORDER BY id DESC LIMIT 100) WHERE edited_at IS NOT NULL AND deleted = 0', [c.id]);
   const reacts = {};
   for (const r of all('SELECT message_id, user_id, emoji FROM message_reactions WHERE message_id IN (SELECT id FROM (SELECT id FROM messages WHERE channel_id = ? ORDER BY id DESC LIMIT 100)) ORDER BY created_at', [c.id])) (reacts[r.message_id] ||= []).push({ user_id: r.user_id, emoji: r.emoji });
-  res.json({ messages: expandAttachments(rows), recipients: receiptsOf(c, req.user.id), deleted, voices, edited, reacts, typing: typingIn(c.id, req.user.id), transcribe: !!transcriber() });
+  const polls = {};
+  for (const r of all('SELECT id FROM (SELECT id FROM messages WHERE channel_id = ? ORDER BY id DESC LIMIT 100) WHERE id IN (SELECT message_id FROM polls)', [c.id])) polls[r.id] = pollOf(r.id);
+  res.json({ messages: expandAttachments(rows), recipients: receiptsOf(c, req.user.id), deleted, voices, edited, reacts, polls, typing: typingIn(c.id, req.user.id), transcribe: !!transcriber() });
 });
 // ───────── indikátor písania ─────────
 const typingMap = new Map(); // channelId -> Map(userId -> { ts, kind })
@@ -829,6 +840,52 @@ setInterval(purgeVoice, 10 * 60 * 1000).unref();
 purgeVoice();
 run("UPDATE messages SET transcript_state = 'failed' WHERE transcript_state = 'pending'");
 
+// ───────── ankety (vytvárajú len administrátori) ─────────
+app.post('/api/channels/:id/poll', (req, res) => {
+  const c = get('SELECT * FROM channels WHERE id = ?', [req.params.id]);
+  if (!c || !channelVisible(req.user, c)) return bad(res, 'Kanál neexistuje.', 404);
+  if (!isAdmin(req.user)) return bad(res, 'Anketu môžu vytvoriť len administrátori.', 403);
+  const question = String(req.body.question || '').trim().slice(0, 200);
+  const options = [...new Set((req.body.options || []).map((o) => String(o || '').trim().slice(0, 100)).filter(Boolean))].slice(0, 8);
+  if (!question) return bad(res, 'Napíšte otázku.');
+  if (options.length < 2) return bad(res, 'Anketa potrebuje aspoň dve rôzne možnosti.');
+  const r = run("INSERT INTO messages (channel_id, user_id, body, attachments, created_at) VALUES (?,?,?,?,?)", [c.id, req.user.id, '', '[]', now()]);
+  const p = run('INSERT INTO polls (message_id, question, multi, created_by, created_at) VALUES (?,?,?,?,?)', [r.id, question, req.body.multi ? 1 : 0, req.user.id, now()]);
+  options.forEach((t, i) => run('INSERT INTO poll_options (poll_id, text, position) VALUES (?,?,?)', [p.id, t, i]));
+  run('INSERT INTO channel_reads (channel_id, user_id, last_read) VALUES (?,?,?) ON CONFLICT(channel_id, user_id) DO UPDATE SET last_read = excluded.last_read', [c.id, req.user.id, r.id]);
+  typingMap.get(c.id)?.delete(req.user.id);
+  if (c.kind === 'dm') {
+    const peer = get('SELECT user_id FROM channel_members WHERE channel_id = ? AND user_id != ?', [c.id, req.user.id])?.user_id;
+    if (peer) notifyDm(peer, req.user.name, c.id);
+  }
+  res.json({ message: expandAttachments([get('SELECT * FROM messages WHERE id = ?', [r.id])])[0] });
+});
+function pollFor(req, res) {
+  const p = get('SELECT * FROM polls WHERE id = ?', [req.params.id]);
+  const m = p && get('SELECT * FROM messages WHERE id = ? AND deleted = 0', [p.message_id]);
+  const c = m && get('SELECT * FROM channels WHERE id = ?', [m.channel_id]);
+  if (!p || !m || !c || !channelVisible(req.user, c)) { bad(res, 'Anketa neexistuje.', 404); return null; }
+  return p;
+}
+app.post('/api/polls/:id/vote', (req, res) => {
+  const p = pollFor(req, res); if (!p) return;
+  if (p.closed) return bad(res, 'Anketa je ukončená.');
+  const o = get('SELECT * FROM poll_options WHERE id = ? AND poll_id = ?', [Number(req.body.option_id), p.id]);
+  if (!o) return bad(res, 'Neplatná možnosť.');
+  const had = get('SELECT 1 AS x FROM poll_votes WHERE option_id = ? AND user_id = ?', [o.id, req.user.id]);
+  if (had) run('DELETE FROM poll_votes WHERE option_id = ? AND user_id = ?', [o.id, req.user.id]);
+  else {
+    if (!p.multi) run('DELETE FROM poll_votes WHERE poll_id = ? AND user_id = ?', [p.id, req.user.id]);
+    run('INSERT INTO poll_votes (poll_id, option_id, user_id, created_at) VALUES (?,?,?,?)', [p.id, o.id, req.user.id, now()]);
+  }
+  res.json({ poll: pollOf(p.message_id) });
+});
+app.post('/api/polls/:id/close', (req, res) => {
+  const p = pollFor(req, res); if (!p) return;
+  if (!isAdmin(req.user)) return bad(res, 'Anketu môže ukončiť len administrátor.', 403);
+  run('UPDATE polls SET closed = ? WHERE id = ?', [req.body.open ? 0 : 1, p.id]);
+  res.json({ poll: pollOf(p.message_id) });
+});
 app.post('/api/channels/:id/messages/:mid/react', (req, res) => {
   const c = get('SELECT * FROM channels WHERE id = ?', [req.params.id]);
   if (!c || !channelVisible(req.user, c)) return bad(res, 'Kanál neexistuje.', 404);
@@ -865,6 +922,8 @@ app.delete('/api/channels/:id/messages/:mid', (req, res) => {
   if (m.audio_file) fs.rmSync(path.join(FILES_DIR, m.audio_file), { force: true });
   run("UPDATE messages SET deleted = 1, body = '', attachments = '[]', important = 0, audio_file = NULL, audio_secs = NULL, audio_peaks = NULL, transcript = NULL WHERE id = ?", [m.id]);
   run('DELETE FROM message_reactions WHERE message_id = ?', [m.id]);
+  const pl = get('SELECT id FROM polls WHERE message_id = ?', [m.id]);
+  if (pl) { run('DELETE FROM poll_votes WHERE poll_id = ?', [pl.id]); run('DELETE FROM poll_options WHERE poll_id = ?', [pl.id]); run('DELETE FROM polls WHERE id = ?', [pl.id]); }
   res.json({ ok: true });
 });
 app.post('/api/channels/:id/messages', (req, res) => {

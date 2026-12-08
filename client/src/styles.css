@@ -522,3 +522,24 @@ tfoot td { font-weight: 600; background: var(--ground); border-top: 1px solid va
 .sheet-back, .scrim, .lightbox { bottom: auto; height: var(--app-h, 100%); }
 .kb-open .sheet-back { padding-bottom: 12px; }
 @media (max-width: 860px) { .toast { bottom: calc(var(--toast-b, 22px)); } }
+
+/* ankety */
+.poll { margin-top: 6px; width: min(380px, 100%); background: var(--raised); border: 1px solid var(--line); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+.poll-q { font-weight: 600; font-size: 15.5px; overflow-wrap: anywhere; white-space: normal; }
+.poll-hint { font-size: 12.5px; color: var(--muted); margin-bottom: 2px; }
+.poll-opt { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 9px 12px; min-height: 42px; overflow: hidden; font-size: 14.5px; }
+.poll-opt .fill { position: absolute; left: 0; top: 0; bottom: 0; background: #dfe9e2; transition: width .3s; z-index: 0; }
+.poll-opt.mine { border-color: var(--ink); }
+.poll-opt.mine .fill { background: #c9ddd0; }
+.poll-opt > *:not(.fill) { position: relative; z-index: 1; }
+.poll-opt .chk { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--line); display: grid; place-items: center; font-size: 12px; font-weight: 700; color: #fff; }
+.poll-opt.mine .chk { background: var(--ink); border-color: var(--ink); }
+.poll-opt .t { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+.poll-opt b { flex: none; font-size: 13.5px; }
+.poll-opt small { color: var(--muted); font-weight: 400; }
+.poll-opt:disabled { cursor: default; }
+.poll.closed { opacity: .85; }
+.poll-foot { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; color: var(--muted); gap: 8px; }
+.poll-edit { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.poll-edit .check { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+.msg .b .poll div { white-space: normal; }

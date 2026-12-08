@@ -258,6 +258,73 @@ const typingLabel = (list, teamById) => {
   return names.length > 3 ? 'Niekoľko ľudí píše' : `${names.join(', ')} ${names.length > 1 ? 'píšu' : 'píše'}`;
 };
 
+function PollMsg({ m, me, teamById, isAdminUser, onChange }) {
+  const p = m.poll;
+  const total = new Set(p.options.flatMap((o) => o.votes)).size;
+  const [busy, setBusy] = useState(false);
+  const vote = async (o) => {
+    if (p.closed || busy) return;
+    setBusy(true);
+    try { const d = await api(`/polls/${p.id}/vote`, { method: 'POST', body: { option_id: o.id } }); onChange(d.poll); } catch (e) { onChange(null, e.message); }
+    setBusy(false);
+  };
+  const toggleClose = async () => {
+    try { const d = await api(`/polls/${p.id}/close`, { method: 'POST', body: { open: p.closed } }); onChange(d.poll); } catch (e) { onChange(null, e.message); }
+  };
+  return (
+    <div className={`poll ${p.closed ? 'closed' : ''}`}>
+      <div className="poll-q"><span aria-hidden="true">📊</span> {p.question}</div>
+      <div className="poll-hint">{p.closed ? 'Anketa je ukončená' : p.multi ? 'Môžete vybrať viac možností' : 'Vyberte jednu možnosť'}</div>
+      {p.options.map((o) => {
+        const n = o.votes.length; const pct = total ? Math.round((n / total) * 100) : 0; const mine = o.votes.includes(me.id);
+        return (
+          <button key={o.id} className={`poll-opt ${mine ? 'mine' : ''}`} onClick={() => vote(o)} disabled={p.closed}
+            title={o.votes.map((id) => teamById[id]?.name).filter(Boolean).join(', ') || 'Zatiaľ nikto'} aria-pressed={mine}>
+            <i className="fill" style={{ width: `${pct}%` }} />
+            <span className="chk" aria-hidden="true">{mine ? '✓' : ''}</span>
+            <span className="t">{o.text}</span>
+            <b>{n}{total ? <small> · {pct} %</small> : null}</b>
+          </button>
+        );
+      })}
+      <div className="poll-foot">
+        <span>{total === 0 ? 'Zatiaľ nikto nehlasoval' : `Hlasovalo ${total} ${total === 1 ? 'človek' : total < 5 ? 'ľudia' : 'ľudí'}`}</span>
+        {isAdminUser && <button className="link-btn" onClick={toggleClose}>{p.closed ? 'Znovu otvoriť' : 'Ukončiť anketu'}</button>}
+      </div>
+    </div>
+  );
+}
+
+function NewPoll({ channelId, onClose, onDone }) {
+  const { toast } = useApp();
+  const [q, setQ] = useState('');
+  const [opts, setOpts] = useState(['', '']);
+  const [multi, setMulti] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const filled = opts.map((o) => o.trim()).filter(Boolean);
+  const save = async () => {
+    setBusy(true);
+    try { const { message } = await api(`/channels/${channelId}/poll`, { method: 'POST', body: { question: q, options: opts, multi } }); onDone(message); onClose(); } catch (e) { toast(e.message, 'err'); }
+    setBusy(false);
+  };
+  return (
+    <Modal title="Nová anketa" onClose={onClose} footer={<><button className="btn ghost" onClick={onClose}>Zrušiť</button><button className="btn" onClick={save} disabled={busy || !q.trim() || filled.length < 2}>Odoslať anketu</button></>}>
+      <Field label="Otázka"><input type="text" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Napr. Kedy bude porada?" maxLength={200} autoFocus /></Field>
+      <div className="poll-edit">
+        <b style={{ fontSize: 13 }}>Možnosti</b>
+        {opts.map((o, i) => (
+          <div className="row" key={i} style={{ gap: 6 }}>
+            <input type="text" value={o} onChange={(e) => setOpts(opts.map((x, j) => (j === i ? e.target.value : x)))} placeholder={`Možnosť ${i + 1}`} maxLength={100} />
+            {opts.length > 2 && <button className="icon-btn" aria-label="Odstrániť možnosť" onClick={() => setOpts(opts.filter((_, j) => j !== i))}>✕</button>}
+          </div>
+        ))}
+        {opts.length < 8 && <button className="btn ghost small" onClick={() => setOpts([...opts, ''])}>＋ Pridať možnosť</button>}
+        <label className="check"><input type="checkbox" checked={multi} onChange={(e) => setMulti(e.target.checked)} /> Dovoliť vybrať viac možností</label>
+      </div>
+    </Modal>
+  );
+}
+
 const EMOJIS = ['👍', '❤️'];
 function Reactions({ m, me, teamById, onToggle }) {
   const groups = EMOJIS.map((e) => ({ e, users: m.reactions.filter((r) => r.emoji === e).map((r) => r.user_id) })).filter((g) => g.users.length);
@@ -313,6 +380,7 @@ export default function Chat() {
   const [menu, setMenu] = useState(null);
   const [editing, setEditing] = useState(null);
   const [caret, setCaret] = useState(0);
+  const [newPoll, setNewPoll] = useState(false);
   const [mi, setMi] = useState(0);
   const press = useRef({});
   const lastTyping = useRef(0);
@@ -343,6 +411,7 @@ export default function Chat() {
         if (d.voices?.length) setMsgs((m) => (m.some((x) => x.voice && d.voices.some((v) => v.id === x.id && (v.transcript !== x.voice.transcript || v.expired !== x.voice.expired || v.state !== x.voice.state)))
           ? m.map((x) => { const v = x.voice && d.voices.find((y) => y.id === x.id); return v ? { ...x, voice: { ...x.voice, transcript: v.transcript, expired: v.expired, state: v.state } } : x; }) : m));
         if (d.reacts) setMsgs((m) => { let ch = false; const n = m.map((x) => { const r = d.reacts[x.id] || []; if (JSON.stringify(r) !== JSON.stringify(x.reactions || [])) { ch = true; return { ...x, reactions: r }; } return x; }); return ch ? n : m; });
+        if (d.polls) setMsgs((m) => { let ch = false; const n = m.map((x) => { const p = d.polls[x.id]; if (p && JSON.stringify(p) !== JSON.stringify(x.poll)) { ch = true; return { ...x, poll: p }; } return x; }); return ch ? n : m; });
         if (d.edited?.length) setMsgs((m) => (m.some((x) => d.edited.some((e) => e.id === x.id && (e.body !== x.body || e.edited_at !== x.edited_at)))
           ? m.map((x) => { const e = d.edited.find((y) => y.id === x.id); return e ? { ...x, body: e.body, edited_at: e.edited_at } : x; }) : m));
         if (d.deleted?.length) setMsgs((m) => (m.some((x) => d.deleted.includes(x.id) && !x.deleted) ? m.map((x) => (d.deleted.includes(x.id) ? { ...x, deleted: 1, body: '', files: [], important: 0, reply: null } : x)) : m));
@@ -468,7 +537,7 @@ export default function Chat() {
     setMsgs((l) => l.map((x) => { if (x.id !== m.id) return x; const rs = x.reactions || []; const mine = rs.find((r) => r.user_id === me.id); const rest = rs.filter((r) => r.user_id !== me.id); return { ...x, reactions: mine?.emoji === emoji ? rest : [...rest, { user_id: me.id, emoji }] }; }));
     try { const d = await api(`/channels/${active}/messages/${m.id}/react`, { method: 'POST', body: { emoji } }); setMsgs((l) => l.map((x) => (x.id === m.id ? { ...x, reactions: d.reactions } : x))); } catch (e) { toast(e.message, 'err'); }
   };
-  const canEdit = (m) => m.user_id === me.id && !m.voice && !m.deleted && Date.now() - new Date(m.created_at).getTime() < 300000;
+  const canEdit = (m) => m.user_id === me.id && !m.voice && !m.poll && !m.deleted && Date.now() - new Date(m.created_at).getTime() < 300000;
   const startEdit = (m) => { setEditing(m); setReplyTo(null); setText(m.body || ''); setTimeout(() => ta.current?.focus(), 0); };
   const startReply = (m) => { setReplyTo(m); setTimeout(() => ta.current?.focus(), 0); };
   const remove = async (m) => {
@@ -487,7 +556,7 @@ export default function Chat() {
     const el = box.current?.querySelector(`[data-mid="${id}"]`);
     if (el) { jumped.current = `${active}:${id}`; stick.current = false; setTimeout(() => jumpTo(id), 50); }
   }, [route.query.m, msgs.length, active]); // eslint-disable-line
-  const snippet = (r) => (r.deleted ? 'Správa bola zmazaná' : r.body || (r.voice ? '🎙 Hlasová správa' : r.files ? '📎 Súbor' : ''));
+  const snippet = (r) => (r.deleted ? 'Správa bola zmazaná' : r.body || (r.voice ? '🎙 Hlasová správa' : r.poll ? '📊 Anketa' : r.files ? '📎 Súbor' : ''));
   const showMenu = !editing && /^\/[^\s]*$/.test(text) && norm('/dolezite').startsWith(norm(text)) ;
   const applyCmd = () => setText('/dôležité ');
   const cur = channels.find((c) => c.id === active);
@@ -552,7 +621,7 @@ export default function Chat() {
                     <div className={`msg ${m.important ? 'important' : ''} ${m.deleted ? 'gone' : ''} ${menu?.id === m.id ? 'picked' : ''}`} data-mid={m.id} {...(m.deleted ? {} : pressProps(m))}>
                       <Avatar user={u} size={32} />
                       {m.deleted ? <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small><div className="muted"><i>Správa bola zmazaná</i></div></div> : (<>
-                      <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small>{m.edited_at && <small className="edited">upravené</small>}{m.reply && <button className="reply-quote" onClick={() => jumpTo(m.reply.id)}><b>{teamById[m.reply.user_id]?.name || 'Používateľ'}</b><span>{snippet(m.reply)}</span></button>}{m.important ? <span className="imp-tag">Dôležité</span> : null}{m.body && <div>{m.body.split(/(@[a-z0-9._-]+)/gi).map((p, i) => (p.startsWith('@') ? (() => { const mu = team.find((t) => t.username?.toLowerCase() === p.slice(1).toLowerCase()); return <span className={`mention ${mu?.id === me.id ? 'me' : ''}`} key={i} title={mu ? mu.name : undefined}>{mu ? `@${mu.name}` : p}</span>; })() : p))}</div>}{m.voice && <VoiceMsg m={m} mine={m.user_id === me.id} canServer={canServer} />}{m.files?.length > 0 && <div className="msg-files">{m.files.map((f) => <FileView key={f.id} f={f} />)}</div>}{m.reactions?.length > 0 && <Reactions m={m} me={me} teamById={teamById} onToggle={(e) => react(m, e)} />}{m.user_id === me.id && <Receipt m={m} recips={recips} teamById={teamById} group={cur.kind === 'channel'} />}</div>
+                      <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small>{m.edited_at && <small className="edited">upravené</small>}{m.reply && <button className="reply-quote" onClick={() => jumpTo(m.reply.id)}><b>{teamById[m.reply.user_id]?.name || 'Používateľ'}</b><span>{snippet(m.reply)}</span></button>}{m.important ? <span className="imp-tag">Dôležité</span> : null}{m.body && <div>{m.body.split(/(@[a-z0-9._-]+)/gi).map((p, i) => (p.startsWith('@') ? (() => { const mu = team.find((t) => t.username?.toLowerCase() === p.slice(1).toLowerCase()); return <span className={`mention ${mu?.id === me.id ? 'me' : ''}`} key={i} title={mu ? mu.name : undefined}>{mu ? `@${mu.name}` : p}</span>; })() : p))}</div>}{m.poll && <PollMsg m={m} me={me} teamById={teamById} isAdminUser={me.role !== 'member'} onChange={(p, err) => (err ? toast(err, 'err') : setMsgs((l) => l.map((x) => (x.id === m.id ? { ...x, poll: p } : x))))} />}{m.voice && <VoiceMsg m={m} mine={m.user_id === me.id} canServer={canServer} />}{m.files?.length > 0 && <div className="msg-files">{m.files.map((f) => <FileView key={f.id} f={f} />)}</div>}{m.reactions?.length > 0 && <Reactions m={m} me={me} teamById={teamById} onToggle={(e) => react(m, e)} />}{m.user_id === me.id && <Receipt m={m} recips={recips} teamById={teamById} group={cur.kind === 'channel'} />}</div>
                       <div className="msg-actions">
                         {EMOJIS.map((e) => <button key={e} className="icon-btn" title="Reagovať" aria-label={`Reagovať ${e}`} onClick={() => react(m, e)}>{e}</button>)}
                         <button className="icon-btn" title="Odpovedať" aria-label="Odpovedať na správu" onClick={() => startReply(m)}>↩</button>
@@ -603,6 +672,7 @@ export default function Chat() {
             <div className="composer" style={pending.length ? { borderTop: 0 } : undefined}>
               <input ref={fileInput} type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
               <button className="icon-btn" onClick={() => fileInput.current.click()} aria-label="Pripojiť súbor" title="Pripojiť súbor, PDF alebo fotku" disabled={sending}>📎</button>
+              {me.role !== 'member' && <button className="icon-btn" onClick={() => setNewPoll(true)} aria-label="Vytvoriť anketu" title="Vytvoriť anketu (len administrátori)" disabled={sending}>📊</button>}
               <div className="grow" style={{ position: 'relative' }}>
                 {showMention && (
                   <div className="cmd-menu mention-menu" role="listbox" aria-label="Označiť osobu">
@@ -649,7 +719,7 @@ export default function Chat() {
             <div className="sheet-react" role="group" aria-label="Reakcia">
               {EMOJIS.map((e) => <button key={e} role="menuitem" className={menu.reactions?.some((r) => r.user_id === me.id && r.emoji === e) ? 'on' : ''} onClick={() => react(menu, e)} aria-label={`Reagovať ${e}`}>{e}</button>)}
             </div>
-            <div className="sheet-msg"><b>{teamById[menu.user_id]?.name}</b><span>{menu.body || (menu.voice ? '🎙 Hlasová správa' : '📎 Súbor')}</span></div>
+            <div className="sheet-msg"><b>{teamById[menu.user_id]?.name}</b><span>{menu.body || (menu.voice ? '🎙 Hlasová správa' : menu.poll ? `📊 ${menu.poll.question}` : '📎 Súbor')}</span></div>
             <button role="menuitem" onClick={() => { startReply(menu); setMenu(null); }}><span className="ic">↩</span>Odpovedať</button>
             {canEdit(menu) && <button role="menuitem" onClick={() => { startEdit(menu); setMenu(null); }}><span className="ic">✎</span>Upraviť<small>do 5 min od odoslania</small></button>}
             {(menu.body || menu.voice?.transcript) && <button role="menuitem" onClick={() => { copyText(menu); setMenu(null); }}><span className="ic">⧉</span>Kopírovať text</button>}
@@ -667,6 +737,7 @@ export default function Chat() {
           </ul>
         </Modal>
       )}
+      {newPoll && <NewPoll channelId={active} onClose={() => setNewPoll(false)} onDone={(message) => { lastId.current = Math.max(lastId.current, message.id); stick.current = true; setMsgs((m) => (m.some((x) => x.id === message.id) ? m : [...m, message])); reloadChs(); }} />}
       {newCh && <NewChannel onClose={() => setNewCh(false)} onDone={reloadChs} />}
     </div>
   );
