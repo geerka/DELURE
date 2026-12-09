@@ -82,7 +82,7 @@ function PersonModal({ person, onClose, onSaved }) {
               <div className="section-title">Dokumenty zamestnanca {canEdit && <label className="btn ghost small" style={{ cursor: 'pointer' }}>Nahrať<input type="file" multiple hidden onChange={upload} /></label>}</div>
               <div className="files">
                 {(files?.files || []).length === 0 && <span className="muted">Žiadne súbory (zmluva, potvrdenia…).</span>}
-                {(files?.files || []).map((x) => <a key={x.id} href={`/api/files/${x.id}`} target="_blank" rel="noreferrer"><span className="grow">📎 {x.name}</span>{canEdit && <button className="icon-btn" aria-label="Zmazať" onClick={(e) => { e.preventDefault(); delFile(x.id); }}>✕</button>}</a>)}
+                {(files?.files || []).map((x) => <a key={x.id} href={`/api/files/${x.id}`} target="_blank" rel="noreferrer"><span className="grow">📎 {x.name}</span><span className="file-meta"><span>{Math.max(1, Math.round(x.size / 1024))} kB</span><span title="Nahraté">{fmtDate(x.created_at)}</span></span>{canEdit && <button className="icon-btn" aria-label="Zmazať" onClick={(e) => { e.preventDefault(); delFile(x.id); }}>✕</button>}</a>)}
               </div>
             </div>
           </div>

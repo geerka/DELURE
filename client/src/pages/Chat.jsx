@@ -14,7 +14,7 @@ export function ImageViewer({ f, onClose }) {
   return (
     <div className="lightbox" role="dialog" aria-modal="true" aria-label={f.name} onClick={onClose}>
       <div className="lb-bar" onClick={(e) => e.stopPropagation()}>
-        <span className="lb-name">{f.name}</span>
+        <span className="lb-name">{f.name}{f.size ? <small>{fmtSize(f.size)}{f.created_at ? ` · nahraté ${fmtDate(f.created_at)}` : ''}</small> : null}</span>
         <a className="btn ghost small" href={`${src}?download=1`} download={f.name}>Stiahnuť</a>
         <button className="btn small" onClick={onClose} aria-label="Zavrieť">✕ Zavrieť</button>
       </div>
@@ -45,7 +45,7 @@ export function FileView({ f }) {
   return (
     <a className="file-card" href={`/api/cloud/files/${f.id}`} target="_blank" rel="noreferrer" title={f.name}>
       <span className={`ico ${f.mime === 'application/pdf' ? 'pdf' : ''}`}>{ext || 'SÚB'}</span>
-      <span className="t"><b>{f.name}</b><span>{fmtSize(f.size)}</span></span>
+      <span className="t"><b>{f.name}</b><span>{fmtSize(f.size)}</span>{f.created_at && <span>nahraté {fmtDate(f.created_at)}</span>}</span>
     </a>
   );
 }

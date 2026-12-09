@@ -595,3 +595,7 @@ tfoot td { font-weight: 600; background: var(--ground); border-top: 1px solid va
   .cc-actions .danger { color: var(--danger, #c0392b); }
 }
 .lb-bar { padding-top: calc(10px + env(safe-area-inset-top)); }
+.lb-name small { display: block; opacity: .7; font-size: 12px; }
+.file-card .t > span { display: block; }
+.file-meta { flex: none; display: flex; flex-direction: column; align-items: flex-end; color: var(--muted); font-size: 12px; line-height: 1.3; }
+.files a .grow { overflow-wrap: anywhere; }

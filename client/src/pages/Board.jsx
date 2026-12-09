@@ -161,7 +161,7 @@ export function TaskModal({ taskId, initial, onClose, onChanged }) {
                   {detail.files.length === 0 && <p className="muted" style={{ margin: 0 }}>Žiadne prílohy.</p>}
                   {detail.files.map((x) => (
                     <a key={x.id} href={`/api/files/${x.id}`} target="_blank" rel="noreferrer">
-                      <span className="grow">📎 {x.name}</span><span className="muted">{Math.max(1, Math.round(x.size / 1024))} kB</span>
+                      <span className="grow">📎 {x.name}</span><span className="file-meta"><span>{Math.max(1, Math.round(x.size / 1024))} kB</span><span title="Nahraté">{fmtDate(x.created_at)}</span></span>
                       <button className="icon-btn" aria-label="Zmazať prílohu" onClick={(e) => { e.preventDefault(); delFile(x.id); }}>✕</button>
                     </a>
                   ))}

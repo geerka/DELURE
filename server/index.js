@@ -195,7 +195,7 @@ function expandAttachments(rows) {
   return rows.map((m) => {
     const ids = jp(m.attachments, []);
     const files = ids.map((id) => {
-      const f = get('SELECT id, name, mime, size FROM cloud_files WHERE id = ?', [id]);
+      const f = get('SELECT id, name, mime, size, created_at FROM cloud_files WHERE id = ?', [id]);
       return f || { id, name: 'Súbor bol zmazaný', mime: '', size: 0, deleted: true };
     });
     const { attachments, audio_file, audio_mime, audio_peaks, transcript_state, transcript_err, transcript_started, body_orig, ...rest } = m;
