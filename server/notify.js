@@ -35,7 +35,7 @@ export function categoryOf({ text = '', link = '', nkey = '', important = 0 }) {
   if (l.startsWith('#/people')) return 'hr';
   if (l.startsWith('#/finance')) return 'finance';
   if (l.startsWith('#/me')) return 'payroll';
-  if (l.startsWith('#/board')) return /komentár|spomenul/i.test(text) ? 'comment' : 'task';
+  if (l.startsWith('#/board')) return /komentár|spomenul|k súboru/i.test(text) ? 'comment' : 'task';
   return 'task';
 }
 export function prefFor(userRow, cat) {

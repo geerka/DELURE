@@ -4,6 +4,7 @@ import {
   useApp, useLoad, Avatar, DeptTag, Modal, Field, Empty, STATUSES, PRIORITIES, DEPT_COLOR,
   fmtDate, fmtDateShort, fmtDateTime, fmtH, daysSince, todayIso, confirmAsk,
 } from '../ui.jsx';
+import FileThread from '../FileThread.jsx';
 
 const LABEL_SUGGEST = ['Nábor', 'Zmluvy', 'Dovolenky', 'Školenia', 'BOZP', 'Vybavenie', 'Výjazdy', 'Financie', 'Žiadosť'];
 
@@ -45,7 +46,7 @@ function renderMentions(text) {
   return text.split(/(@[a-z0-9._-]+)/gi).map((p, i) => (p.startsWith('@') ? <span className="mention" key={i}>{p}</span> : p));
 }
 
-export function TaskModal({ taskId, initial, onClose, onChanged }) {
+export function TaskModal({ taskId, initial, onClose, onChanged, openFile }) {
   const { me, team, teamById, depts, toast, admin } = useApp();
   const isNew = !taskId;
   const [detail, , reload] = useLoad(() => (taskId ? api(`/tasks/${taskId}`) : Promise.resolve(null)), [taskId]);
@@ -57,6 +58,9 @@ export function TaskModal({ taskId, initial, onClose, onChanged }) {
   const [wl, setWl] = useState({ day: todayIso(), hours: '', note: '' });
   const [busy, setBusy] = useState(false);
   const fileRef = useRef(null);
+  const [thread, setThread] = useState(openFile || null);
+  const [counts, setCounts] = useState({});
+  useEffect(() => { if (openFile) setThread(openFile); }, [openFile]);
 
   useEffect(() => {
     if (isNew) {
@@ -105,6 +109,8 @@ export function TaskModal({ taskId, initial, onClose, onChanged }) {
   const otherDepts = Object.keys(depts).filter((d) => d !== me.dept);
 
   return (
+    <>
+    {thread && <FileThread key={thread} fileId={thread} onClose={() => setThread(null)} onCount={(id, n) => setCounts((c) => ({ ...c, [id]: n }))} />}
     <Modal
       wide title={isNew ? 'Nová úloha' : `Úloha #${taskId}`} onClose={onClose}
       footer={(
@@ -157,14 +163,27 @@ export function TaskModal({ taskId, initial, onClose, onChanged }) {
               <div>
                 <div className="section-title">Prílohy <button className="btn ghost small" onClick={() => fileRef.current.click()}>Nahrať súbor</button></div>
                 <input ref={fileRef} type="file" multiple hidden onChange={upload} />
-                <div className="files">
+                <div className="att-list">
                   {detail.files.length === 0 && <p className="muted" style={{ margin: 0 }}>Žiadne prílohy.</p>}
-                  {detail.files.map((x) => (
-                    <a key={x.id} href={`/api/files/${x.id}`} target="_blank" rel="noreferrer">
-                      <span className="grow">📎 {x.name}</span><span className="file-meta"><span>{Math.max(1, Math.round(x.size / 1024))} kB</span><span title="Nahraté">{fmtDate(x.created_at)}</span></span>
-                      <button className="icon-btn" aria-label="Zmazať prílohu" onClick={(e) => { e.preventDefault(); delFile(x.id); }}>✕</button>
-                    </a>
-                  ))}
+                  {detail.files.map((x) => {
+                    const by = teamById[x.uploaded_by];
+                    const n = counts[x.id] ?? x.ncomments;
+                    return (
+                      <div className="att" key={x.id}>
+                        <a className="att-main" href={`/api/files/${x.id}`} target="_blank" rel="noreferrer">
+                          <span className={`att-ico ${x.mime === 'application/pdf' ? 'pdf' : ''}`}>{(x.name.includes('.') ? x.name.split('.').pop() : '📎').slice(0, 4).toUpperCase()}</span>
+                          <span className="att-t">
+                            <b>{x.name}</b>
+                            <small>{by?.name || 'Neznámy'} · {fmtDate(x.created_at)} · {Math.max(1, Math.round(x.size / 1024))} kB</small>
+                          </span>
+                        </a>
+                        <button type="button" className={`att-chat ${n ? 'has' : ''}`} onClick={() => setThread(x.id)} aria-label={`Diskusia k súboru ${x.name}`}>
+                          💬 <span>{n ? `Diskusia (${n})` : 'Diskutovať'}</span>
+                        </button>
+                        <button type="button" className="icon-btn" aria-label="Zmazať prílohu" onClick={() => delFile(x.id)}>✕</button>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </>
@@ -248,6 +267,7 @@ export function TaskModal({ taskId, initial, onClose, onChanged }) {
         </div>
       </div>
     </Modal>
+    </>
   );
 }
 
@@ -329,7 +349,7 @@ export default function Board() {
           );
         })}
       </div>
-      {openId && <TaskModal taskId={openId} onClose={() => go('/board')} onChanged={reload} />}
+      {openId && <TaskModal key={openId} taskId={openId} openFile={Number(route.query.file) || null} onClose={() => go('/board')} onChanged={reload} />}
       {creating && <TaskModal initial={creating} onClose={() => setCreating(null)} onChanged={reload} />}
     </>
   );

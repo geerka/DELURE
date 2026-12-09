@@ -392,7 +392,7 @@ app.get('/api/tasks/:id', (req, res) => {
   res.json({
     task: taskOut(t),
     comments: all('SELECT * FROM comments WHERE task_id = ? ORDER BY id', [t.id]),
-    files: all("SELECT id, name, mime, size, uploaded_by, created_at FROM files WHERE kind = 'task' AND ref_id = ? ORDER BY id", [t.id]),
+    files: all("SELECT id, name, mime, size, uploaded_by, created_at, (SELECT COUNT(*) FROM file_comments c WHERE c.file_id = files.id) AS ncomments FROM files WHERE kind = 'task' AND ref_id = ? ORDER BY id", [t.id]),
     worklogs: all('SELECT * FROM worklogs WHERE task_id = ? ORDER BY day DESC, id DESC', [t.id])
       .filter((w) => req.user.perms.hoursAll || w.user_id === req.user.id),
   });
@@ -440,6 +440,7 @@ app.delete('/api/tasks/:id', (req, res) => {
   if (!isAdmin(req.user) && t.creator_id !== req.user.id) return bad(res, 'Úlohu môže zmazať jej autor alebo administrátor.', 403);
   tx(() => {
     for (const f of all("SELECT * FROM files WHERE kind = 'task' AND ref_id = ?", [t.id])) { fs.rmSync(path.join(FILES_DIR, f.stored), { force: true }); }
+    run("DELETE FROM file_comments WHERE file_id IN (SELECT id FROM files WHERE kind = 'task' AND ref_id = ?)", [t.id]);
     run("DELETE FROM files WHERE kind = 'task' AND ref_id = ?", [t.id]);
     run('DELETE FROM comments WHERE task_id = ?', [t.id]);
     run('UPDATE worklogs SET task_id = NULL WHERE task_id = ?', [t.id]);
@@ -573,6 +574,38 @@ app.get('/api/files/:id', (req, res) => {
   res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`);
   res.sendFile(path.join(FILES_DIR, f.stored));
 });
+// ───────── vlákno (diskusia) k prílohe úlohy ─────────
+function threadFile(req, res) {
+  const f = get("SELECT * FROM files WHERE id = ? AND kind = 'task'", [req.params.id]);
+  const t = f && get('SELECT * FROM tasks WHERE id = ?', [f.ref_id]);
+  if (!f || !t || !canSeeTask(req.user, t)) { bad(res, 'Súbor neexistuje alebo k nemu nemáte prístup.', 404); return null; }
+  return { f, t };
+}
+const threadOut = (f, t) => ({
+  file: { id: f.id, name: f.name, mime: f.mime, size: f.size, uploaded_by: f.uploaded_by, created_at: f.created_at },
+  task: { id: t.id, title: t.title },
+  comments: all('SELECT id, user_id, body, created_at FROM file_comments WHERE file_id = ? ORDER BY id', [f.id]),
+});
+app.get('/api/files/:id/thread', (req, res) => {
+  const x = threadFile(req, res); if (!x) return;
+  markSeen(req.user.id, `#/board?task=${x.t.id}&file=${x.f.id}`);
+  res.json(threadOut(x.f, x.t));
+});
+app.post('/api/files/:id/thread', (req, res) => {
+  const x = threadFile(req, res); if (!x) return;
+  const body = String(req.body.body || '').trim().slice(0, 2000);
+  if (!body) return bad(res, 'Napíšte správu.');
+  const { f, t } = x;
+  run('INSERT INTO file_comments (file_id, user_id, body, created_at) VALUES (?,?,?,?)', [f.id, req.user.id, body, now()]);
+  const canSee = (id) => { const u = get('SELECT * FROM users WHERE id = ? AND active = 1', [id]); return !!u && canSeeTask(publicUser(u), t); };
+  const link = `#/board?task=${t.id}&file=${f.id}`;
+  const ment = mentions(body).filter(canSee);
+  notify(ment, `${req.user.name} vás spomenul k súboru „${clip(f.name, 40)}“: ${clip(body, 70)}`, link, null, req.user.id);
+  const others = [f.uploaded_by, ...all('SELECT DISTINCT user_id FROM file_comments WHERE file_id = ?', [f.id]).map((r) => r.user_id)]
+    .filter((id) => id && !ment.includes(id) && canSee(id));
+  notify(others, `${req.user.name} k súboru „${clip(f.name, 40)}“: ${clip(body, 70)}`, link, null, req.user.id);
+  res.json(threadOut(f, t));
+});
 app.delete('/api/files/:id', (req, res) => {
   const f = get('SELECT * FROM files WHERE id = ?', [req.params.id]);
   if (!f) return bad(res, 'Súbor neexistuje.', 404);
@@ -580,6 +613,7 @@ app.delete('/api/files/:id', (req, res) => {
     || (f.kind === 'finance' && req.user.perms.financeEdit) || (f.kind === 'person' && req.user.perms.peopleEdit);
   if (!allowed) return bad(res, 'Súbor môže zmazať ten, kto ho nahral, alebo administrátor.', 403);
   fs.rmSync(path.join(FILES_DIR, f.stored), { force: true });
+  run('DELETE FROM file_comments WHERE file_id = ?', [f.id]);
   run('DELETE FROM files WHERE id = ?', [f.id]);
   res.json({ ok: true });
 });

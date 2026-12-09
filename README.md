@@ -102,3 +102,7 @@ Ak sa používateľ na oznámenie v aplikácii nepozrie do 30 minút (`DIGEST_MI
 - Výplaty a odvody sú informatívne. Daň a odvody musí vypočítať účtovník alebo mzdový softvér. Sadzba odvodov zamestnávateľa sa dá upraviť v časti Výplaty.
 - Prihlásenie je chránené obmedzením pokusov a cookie `httpOnly`.
 
+
+## Diskusia k prílohe
+
+Pri každej prílohe úlohy je vidno, kto a kedy ju nahral. Tlačidlo „Diskutovať“ otvorí vlákno k súboru; cez `@` označíte kolegu a oznámenie ho zavedie priamo do vlákna.

@@ -295,6 +295,10 @@ if (!hasCol('messages', 'transcript_err')) {
 }
 if (!hasCol('users', 'autocorrect')) sqlite.exec('ALTER TABLE users ADD COLUMN autocorrect INTEGER NOT NULL DEFAULT 0');
 if (!hasCol('messages', 'body_orig')) sqlite.exec('ALTER TABLE messages ADD COLUMN body_orig TEXT');
+sqlite.exec(`CREATE TABLE IF NOT EXISTS file_comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, file_id INTEGER NOT NULL, user_id INTEGER NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL
+)`);
+sqlite.exec('CREATE INDEX IF NOT EXISTS ix_file_comments ON file_comments(file_id, id)');
 if (!hasCol('messages', 'reply_to')) sqlite.exec('ALTER TABLE messages ADD COLUMN reply_to INTEGER');
 if (!hasCol('messages', 'deleted')) sqlite.exec('ALTER TABLE messages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0');
 if (!hasCol('messages', 'important')) sqlite.exec('ALTER TABLE messages ADD COLUMN important INTEGER NOT NULL DEFAULT 0');
