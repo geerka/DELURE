@@ -2,35 +2,37 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api, uploadToCloud, fmtSize, sendVoice } from '../api.js';
 import { useApp, useLoad, Avatar, Modal, Field, DeptTag, fmtDate, pad } from '../ui.jsx';
 
-function Lightbox({ f }) {
-  const [open, setOpen] = useState(false);
+export function ImageViewer({ f, onClose }) {
   const [zoom, setZoom] = useState(false);
   const src = `/api/cloud/files/${f.id}`;
   useEffect(() => {
-    if (!open) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', onKey);
     const prev = document.body.style.overflow; document.body.style.overflow = 'hidden';
     return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = prev; };
-  }, [open]);
-  const close = () => { setOpen(false); setZoom(false); };
+  }, []); // eslint-disable-line
+  return (
+    <div className="lightbox" role="dialog" aria-modal="true" aria-label={f.name} onClick={onClose}>
+      <div className="lb-bar" onClick={(e) => e.stopPropagation()}>
+        <span className="lb-name">{f.name}</span>
+        <a className="btn ghost small" href={`${src}?download=1`} download={f.name}>Stiahnuť</a>
+        <button className="btn small" onClick={onClose} aria-label="Zavrieť">✕ Zavrieť</button>
+      </div>
+      <div className={`lb-stage ${zoom ? 'zoomed' : ''}`}>
+        <img src={src} alt={f.name} onClick={(e) => { e.stopPropagation(); setZoom(!zoom); }} />
+      </div>
+    </div>
+  );
+}
+
+function Lightbox({ f }) {
+  const [open, setOpen] = useState(false);
   return (
     <>
       <button type="button" className="img-btn" onClick={() => setOpen(true)} title={f.name} aria-label={`Zväčšiť obrázok ${f.name}`}>
-        <img className="msg-img" src={src} alt={f.name} decoding="async" />
+        <img className="msg-img" src={`/api/cloud/files/${f.id}`} alt={f.name} decoding="async" />
       </button>
-      {open && (
-        <div className="lightbox" role="dialog" aria-modal="true" aria-label={f.name} onClick={close}>
-          <div className="lb-bar" onClick={(e) => e.stopPropagation()}>
-            <span className="lb-name">{f.name}</span>
-            <a className="btn ghost small" href={`${src}?download=1`} download={f.name}>Stiahnuť</a>
-            <button className="btn small" onClick={close} aria-label="Zavrieť">✕ Zavrieť</button>
-          </div>
-          <div className={`lb-stage ${zoom ? 'zoomed' : ''}`}>
-            <img src={src} alt={f.name} onClick={(e) => { e.stopPropagation(); setZoom(!zoom); }} />
-          </div>
-        </div>
-      )}
+      {open && <ImageViewer f={f} onClose={() => setOpen(false)} />}
     </>
   );
 }

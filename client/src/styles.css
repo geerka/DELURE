@@ -577,3 +577,21 @@ tfoot td { font-weight: 600; background: var(--ground); border-top: 1px solid va
   .rail .brand { display: flex; align-items: center; }
   .rail.open { box-shadow: 0 0 0 100vmax rgba(24, 33, 30, 0.45); }
 }
+
+/* cloud: na mobile karty s viditeľnými tlačidlami */
+.cloud-cards { display: none; }
+@media (max-width: 760px) {
+  .cloud-table { display: none; }
+  .cloud-cards { display: flex; flex-direction: column; gap: 10px; }
+  .cloud-card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+  .cc-main { display: flex; align-items: center; gap: 12px; border: 0; background: none; text-align: left; padding: 0; width: 100%; min-width: 0; }
+  .cc-main .thumb { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; flex: none; }
+  .cc-main .ico { width: 56px; height: 56px; flex: none; display: grid; place-items: center; border-radius: 8px; background: var(--raised); font-size: 12px; font-weight: 700; }
+  .cc-t { min-width: 0; flex: 1; }
+  .cc-t b { display: block; overflow-wrap: anywhere; }
+  .cc-t small { color: var(--muted); }
+  .cc-actions { display: flex; gap: 8px; }
+  .cc-actions .btn { flex: 1; text-align: center; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
+  .cc-actions .danger { color: var(--danger, #c0392b); }
+}
+.lb-bar { padding-top: calc(10px + env(safe-area-inset-top)); }

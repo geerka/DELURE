@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { api, uploadToCloud, fmtSize } from '../api.js';
 import { useApp, useLoad, PageHead, Empty, Modal, Field, fmtDate, confirmAsk } from '../ui.jsx';
+import { ImageViewer } from './Chat.jsx';
 
 export function QuotaBar({ used, quota }) {
   const pct = quota ? Math.min(100, (used / quota) * 100) : 100;
@@ -15,6 +16,7 @@ export default function Cloud() {
   const [uploads, setUploads] = useState([]);
   const [edit, setEdit] = useState(null);
   const [q, setQ] = useState('');
+  const [view, setView] = useState(null);
   const input = useRef(null);
   if (error) return <p className="error-text">{error}</p>;
   if (!data) return <p className="muted">Načítavam…</p>;
@@ -80,15 +82,30 @@ export default function Cloud() {
         </select>
       </div>
 
-      {files.length === 0 ? <Empty title="Žiadne súbory">Nahrajte prvý cez tlačidlo hore alebo ho pretiahnite do rámčeka.</Empty> : (
-        <div className="table-wrap">
+      {files.length === 0 ? <Empty title="Žiadne súbory">Nahrajte prvý cez tlačidlo hore alebo ho pretiahnite do rámčeka.</Empty> : (<>
+        <div className="cloud-cards">
+          {files.map((f) => (
+            <div className="cloud-card" key={f.id}>
+              <button className="cc-main" onClick={() => (isImg(f) ? setView(f) : window.open(`/api/cloud/files/${f.id}`, '_blank', 'noopener'))}>
+                {isImg(f) ? <img className="thumb" src={`/api/cloud/files/${f.id}`} alt="" loading="lazy" /> : <span className={`ico ${f.mime === 'application/pdf' ? 'pdf' : ''}`}>{(f.name.split('.').pop() || '').slice(0, 4).toUpperCase()}</span>}
+                <span className="cc-t"><b>{f.name}</b><small>{fmtSize(f.size)} · {fmtDate(f.created_at)}{f.folder ? ` · ${f.folder}` : ''}</small></span>
+              </button>
+              <div className="cc-actions">
+                <a className="btn ghost small" href={`/api/cloud/files/${f.id}?download=1`}>Stiahnuť</a>
+                <button className="btn ghost small" onClick={() => setEdit({ ...f })}>Upraviť</button>
+                <button className="btn ghost small danger" onClick={() => del(f)}>Odstrániť</button>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="table-wrap cloud-table">
           <table>
             <thead><tr><th>Súbor</th><th>Priečinok</th><th className="num">Veľkosť</th><th>Nahraté</th><th /></tr></thead>
             <tbody>{files.map((f) => (
               <tr key={f.id}>
                 <td><div className="row" style={{ flexWrap: 'nowrap', gap: 10 }}>
-                  {isImg(f) ? <img className="thumb" src={`/api/cloud/files/${f.id}`} alt="" loading="lazy" /> : <span className="file-card" style={{ padding: 0, border: 0, background: 'none' }}><span className={`ico ${f.mime === 'application/pdf' ? 'pdf' : ''}`} style={{ height: 40 }}>{(f.name.split('.').pop() || '').slice(0, 4).toUpperCase()}</span></span>}
-                  <a href={`/api/cloud/files/${f.id}`} target="_blank" rel="noreferrer"><b>{f.name}</b></a></div></td>
+                  {isImg(f) ? <button className="img-btn" onClick={() => setView(f)} aria-label={`Zobraziť ${f.name}`}><img className="thumb" src={`/api/cloud/files/${f.id}`} alt="" loading="lazy" /></button> : <span className="file-card" style={{ padding: 0, border: 0, background: 'none' }}><span className={`ico ${f.mime === 'application/pdf' ? 'pdf' : ''}`} style={{ height: 40 }}>{(f.name.split('.').pop() || '').slice(0, 4).toUpperCase()}</span></span>}
+                  {isImg(f) ? <button className="link-btn" onClick={() => setView(f)}><b>{f.name}</b></button> : <a href={`/api/cloud/files/${f.id}`} target="_blank" rel="noreferrer"><b>{f.name}</b></a>}</div></td>
                 <td>{f.folder || <span className="muted">–</span>}</td>
                 <td className="num">{fmtSize(f.size)}</td>
                 <td>{fmtDate(f.created_at)}</td>
@@ -101,7 +118,8 @@ export default function Cloud() {
             ))}</tbody>
           </table>
         </div>
-      )}
+      </>)}
+      {view && <ImageViewer f={view} onClose={() => setView(null)} />}
 
       {edit && (
         <Modal title="Upraviť súbor" onClose={() => setEdit(null)} footer={<><button className="btn ghost" onClick={() => setEdit(null)}>Zrušiť</button><button className="btn" onClick={save} disabled={!edit.name.trim()}>Uložiť</button></>}>
