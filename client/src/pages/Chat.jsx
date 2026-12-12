@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api, uploadToCloud, fmtSize, sendVoice } from '../api.js';
+import CloudFileModal from '../FileEditor.jsx';
 import { useApp, useLoad, Avatar, Modal, Field, DeptTag, fmtDate, pad } from '../ui.jsx';
 
 export function ImageViewer({ f, onClose }) {
@@ -49,6 +50,12 @@ export function FileView({ f }) {
     </a>
   );
 }
+
+// odkazy na úlohy a prílohy: [[task:12|Názov]] / [[file:34|subor.pdf]]
+const REF_SPLIT = /(\[\[(?:task|file):\d+\|[^\]]*\]\])/;
+const REF_ONE = /^\[\[(task|file|cloud):(\d+)(?:@(\d+))?\|([^\]]*)\]\]$/;
+const plainRefs = (t) => String(t || '').replace(/\[\[(?:task|file|cloud):\d+(?:@\d+)?\|([^\]]*)\]\]/g, '#$1');
+const refLabel = (n) => `#${n.replace(/\s+/g, ' ').trim()}`;
 
 const norm = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 // "/dôležité text" (aj bez diakritiky) označí správu ako dôležitú
@@ -344,6 +351,25 @@ function Reactions({ m, me, teamById, onToggle }) {
 
 const timeOf = (s) => { const d = new Date(s); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
+function RefChip({ tok, go }) {
+  const [, kind, id, ver, name] = REF_ONE.exec(tok);
+  const [open, setOpen] = useState(false);
+  const isImg = /\.(png|jpe?g|gif|webp)$/i.test(name);
+  const click = async () => {
+    if (kind === 'task') { go(`/board?task=${id}`); return; }
+    if (kind === 'cloud') { setOpen(true); return; }
+    try { const d = await api(`/files/${id}/thread`); go(`/board?task=${d.task.id}&file=${id}`); } catch { /* bez prístupu */ }
+  };
+  return (
+    <>
+      <button type="button" className="ref-chip" onClick={click} title={kind === 'task' ? 'Otvoriť úlohu' : kind === 'cloud' ? `Otvoriť súbor${ver ? ` (verzia ${ver})` : ''}` : 'Otvoriť súbor'}>
+        <span aria-hidden="true">{kind === 'task' ? '▢' : '📎'}</span>{name}{kind === 'cloud' && ver ? <small className="ref-ver">v{ver}</small> : null}
+      </button>
+      {open && (isImg ? <ImageViewer f={{ id, name }} onClose={() => setOpen(false)} /> : <CloudFileModal id={Number(id)} version={ver ? Number(ver) : null} onClose={() => setOpen(false)} />)}
+    </>
+  );
+}
+
 function NewChannel({ onClose, onDone }) {
   const { depts, toast } = useApp();
   const [name, setName] = useState('');
@@ -384,6 +410,9 @@ export default function Chat() {
   const [caret, setCaret] = useState(0);
   const [newPoll, setNewPoll] = useState(false);
   const [mi, setMi] = useState(0);
+  const [refs, setRefs] = useState([]);
+  const [refRes, setRefRes] = useState({ tasks: [], files: [], cloud: [] });
+  const [ri, setRi] = useState(0);
   const press = useRef({});
   const lastTyping = useRef(0);
   const [voiceSending, setVoiceSending] = useState(false);
@@ -497,6 +526,11 @@ export default function Chat() {
     const id = setInterval(() => sendTyping('voice'), 3200);
     return () => { clearInterval(id); api(`/channels/${active}/typing`, { method: 'POST', body: { stop: true } }).catch(() => {}); };
   }, [recorder.on]); // eslint-disable-line
+  const toTokens = (t) => {
+    let out = t;
+    for (const r of refs) if (out.includes(r.label)) out = out.replace(r.label, r.token);
+    return out;
+  };
   const parsed = parseImportant(text);
   const send = async () => {
     if (editing) {
@@ -504,14 +538,14 @@ export default function Chat() {
       if (!nb && !editing.files?.length) return;
       setSending(true);
       try {
-        const { message } = await api(`/channels/${active}/messages/${editing.id}`, { method: 'PATCH', body: { body: nb } });
+        const { message } = await api(`/channels/${active}/messages/${editing.id}`, { method: 'PATCH', body: { body: toTokens(nb) } });
         setMsgs((l) => l.map((x) => (x.id === message.id ? { ...x, body: message.body, edited_at: message.edited_at } : x)));
-        setEditing(null); setText(''); reloadChs();
+        setEditing(null); setText(''); setRefs([]); reloadChs();
       } catch (e) { toast(e.message, 'err'); }
       setSending(false);
       return;
     }
-    const body = parsed.body.trim();
+    const body = toTokens(parsed.body).trim();
     if ((!body && !pending.length) || sending) return;
     if (parsed.important && !body && !pending.length) return;
     setSending(true);
@@ -531,7 +565,7 @@ export default function Chat() {
       const { message } = await api(`/channels/${active}/messages`, { method: 'POST', body: { body, attachments: ids, important: parsed.important, reply_to: replyTo?.id } });
       lastId.current = message.id; stick.current = true;
       setMsgs((m) => [...m, message]);
-      setText(''); setPending([]); setReplyTo(null);
+      setText(''); setPending([]); setReplyTo(null); setRefs([]);
       reloadChs();
     } catch (e) {
       toast(e.message, 'err');
@@ -557,7 +591,7 @@ export default function Chat() {
     onContextMenu: (e) => { if (e.target.closest('audio, a')) return; e.preventDefault(); setMenu(m); },
   });
   const copyText = async (m) => {
-    const t = m.body || m.voice?.transcript || '';
+    const t = plainRefs(m.body) || m.voice?.transcript || '';
     try { await navigator.clipboard.writeText(t); toast('Skopírované.'); } catch { toast('Kopírovanie sa nepodarilo.', 'err'); }
   };
   const react = async (m, emoji) => {
@@ -566,7 +600,11 @@ export default function Chat() {
     try { const d = await api(`/channels/${active}/messages/${m.id}/react`, { method: 'POST', body: { emoji } }); setMsgs((l) => l.map((x) => (x.id === m.id ? { ...x, reactions: d.reactions } : x))); } catch (e) { toast(e.message, 'err'); }
   };
   const canEdit = (m) => m.user_id === me.id && !m.voice && !m.poll && !m.deleted && Date.now() - new Date(m.created_at).getTime() < 300000;
-  const startEdit = (m) => { setEditing(m); setReplyTo(null); setText(m.body || ''); setTimeout(() => ta.current?.focus(), 0); };
+  const startEdit = (m) => {
+    const found = [];
+    const t = (m.body || '').replace(/\[\[(?:task|file|cloud):\d+(?:@\d+)?\|[^\]]*\]\]/g, (tok) => { const x = REF_ONE.exec(tok); const label = refLabel(x[4]); found.push({ token: tok, label }); return label; });
+    setRefs(found); setEditing(m); setReplyTo(null); setText(t); setTimeout(() => ta.current?.focus(), 0);
+  };
   const startReply = (m) => { setReplyTo(m); setTimeout(() => ta.current?.focus(), 0); };
   const remove = async (m) => {
     if (!window.confirm('Zmazať túto správu pre všetkých?')) return;
@@ -591,7 +629,7 @@ export default function Chat() {
     const el = box.current?.querySelector(`[data-mid="${id}"]`);
     if (el) { jumped.current = `${active}:${id}`; stick.current = false; setTimeout(() => jumpTo(id), 50); }
   }, [route.query.m, msgs.length, active]); // eslint-disable-line
-  const snippet = (r) => (r.deleted ? 'Správa bola zmazaná' : r.body || (r.voice ? '🎙 Hlasová správa' : r.poll ? '📊 Anketa' : r.files ? '📎 Súbor' : ''));
+  const snippet = (r) => (r.deleted ? 'Správa bola zmazaná' : plainRefs(r.body) || (r.voice ? '🎙 Hlasová správa' : r.poll ? '📊 Anketa' : r.files ? '📎 Súbor' : ''));
   const showMenu = !editing && /^\/[^\s]*$/.test(text) && norm('/dolezite').startsWith(norm(text)) ;
   const applyCmd = () => setText('/dôležité ');
   const cur = channels.find((c) => c.id === active);
@@ -600,6 +638,28 @@ export default function Chat() {
     && (cur.kind === 'dm' ? u.id === cur.peer : u.role !== 'member' || !cur.depts.length || cur.depts.includes(u.dept))
     && (norm(u.name).includes(norm(mm[2])) || u.username.toLowerCase().startsWith(mm[2].toLowerCase()))).slice(0, 6) : [];
   const showMention = !editing && mentionList.length > 0;
+  const hm = !showMention ? /(^|\s)#([^\s#]*)$/.exec(text.slice(0, caret)) : null;
+  const hq = hm ? hm[2] : null;
+  useEffect(() => {
+    if (hq === null) return undefined;
+    let alive = true;
+    const id = setTimeout(() => { api(`/refs?q=${encodeURIComponent(hq)}`).then((d) => { if (alive) { setRefRes(d); setRi(0); } }).catch(() => {}); }, 150);
+    return () => { alive = false; clearTimeout(id); };
+  }, [hq]);
+  const refItems = hm ? [...refRes.tasks.map((t) => ({ kind: 'task', id: t.id, name: t.title, sub: t.status === 'done' ? 'Úloha · hotová' : 'Úloha' })),
+    ...(refRes.cloud || []).map((f) => ({ kind: 'cloud', id: f.id, ver: f.n, name: f.name, sub: `Môj cloud · verzia ${f.n}` })),
+    ...refRes.files.map((f) => ({ kind: 'file', id: f.id, name: f.name, sub: `Príloha · ${f.task_title}` }))] : [];
+  const showRef = hm && refItems.length > 0;
+  const pickRef = (it) => {
+    const start = caret - hm[2].length - 1;
+    const label = refLabel(it.name);
+    const token = `[[${it.kind}:${it.id}${it.ver ? `@${it.ver}` : ''}|${it.name.replace(/[\[\]|]/g, ' ')}]]`;
+    setRefs((r) => [...r.filter((x) => x.label !== label), { label, token }]);
+    const next = `${text.slice(0, start)}${label} ${text.slice(caret)}`;
+    const pos = start + label.length + 1;
+    setText(next); setRi(0);
+    setTimeout(() => { ta.current?.focus(); ta.current?.setSelectionRange(pos, pos); setCaret(pos); }, 0);
+  };
   const pickMention = (u) => {
     const start = caret - mm[2].length - 1;
     const next = `${text.slice(0, start)}@${u.username} ${text.slice(caret)}`;
@@ -656,7 +716,7 @@ export default function Chat() {
                     <div className={`msg ${m.important ? 'important' : ''} ${m.deleted ? 'gone' : ''} ${menu?.id === m.id ? 'picked' : ''}`} data-mid={m.id} {...(m.deleted ? {} : pressProps(m))}>
                       <Avatar user={u} size={32} />
                       {m.deleted ? <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small><div className="muted"><i>Správa bola zmazaná</i></div></div> : (<>
-                      <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small>{m.edited_at && <small className="edited">upravené</small>}{m.reply && <button className="reply-quote" onClick={() => jumpTo(m.reply.id)}><b>{teamById[m.reply.user_id]?.name || 'Používateľ'}</b><span>{snippet(m.reply)}</span></button>}{m.important ? <span className="imp-tag">Dôležité</span> : null}{m.body && <div>{m.body.split(/(@[a-z0-9._-]+)/gi).map((p, i) => (p.startsWith('@') ? (() => { const mu = team.find((t) => t.username?.toLowerCase() === p.slice(1).toLowerCase()); return <span className={`mention ${mu?.id === me.id ? 'me' : ''}`} key={i} title={mu ? mu.name : undefined}>{mu ? `@${mu.name}` : p}</span>; })() : p))}</div>}{m.poll && <PollMsg m={m} me={me} teamById={teamById} isAdminUser={me.role !== 'member'} onChange={(p, err) => (err ? toast(err, 'err') : setMsgs((l) => l.map((x) => (x.id === m.id ? { ...x, poll: p } : x))))} />}{m.corrected && m.user_id === me.id && <details className="orig"><summary>autokorekcia</summary><div>Pôvodne: {m.orig}</div></details>}{m.voice && <VoiceMsg m={m} mine={m.user_id === me.id} canServer={canServer} />}{m.files?.length > 0 && <div className="msg-files">{m.files.map((f) => <FileView key={f.id} f={f} />)}</div>}{m.reactions?.length > 0 && <Reactions m={m} me={me} teamById={teamById} onToggle={(e) => react(m, e)} />}{m.user_id === me.id && <Receipt m={m} recips={recips} teamById={teamById} group={cur.kind === 'channel'} />}</div>
+                      <div className="b"><b>{u?.name}</b><small>{timeOf(m.created_at)}</small>{m.edited_at && <small className="edited">upravené</small>}{m.reply && <button className="reply-quote" onClick={() => jumpTo(m.reply.id)}><b>{teamById[m.reply.user_id]?.name || 'Používateľ'}</b><span>{snippet(m.reply)}</span></button>}{m.important ? <span className="imp-tag">Dôležité</span> : null}{m.body && <div>{m.body.split(/(\[\[(?:task|file|cloud):\d+(?:@\d+)?\|[^\]]*\]\]|@[a-z0-9._-]+)/gi).map((p, i) => (REF_ONE.test(p) ? <RefChip key={i} tok={p} go={go} /> : p.startsWith('@') ? (() => { const mu = team.find((t) => t.username?.toLowerCase() === p.slice(1).toLowerCase()); return <span className={`mention ${mu?.id === me.id ? 'me' : ''}`} key={i} title={mu ? mu.name : undefined}>{mu ? `@${mu.name}` : p}</span>; })() : p))}</div>}{m.poll && <PollMsg m={m} me={me} teamById={teamById} isAdminUser={me.role !== 'member'} onChange={(p, err) => (err ? toast(err, 'err') : setMsgs((l) => l.map((x) => (x.id === m.id ? { ...x, poll: p } : x))))} />}{m.corrected && m.user_id === me.id && <details className="orig"><summary>autokorekcia</summary><div>Pôvodne: {m.orig}</div></details>}{m.voice && <VoiceMsg m={m} mine={m.user_id === me.id} canServer={canServer} />}{m.files?.length > 0 && <div className="msg-files">{m.files.map((f) => <FileView key={f.id} f={f} />)}</div>}{m.reactions?.length > 0 && <Reactions m={m} me={me} teamById={teamById} onToggle={(e) => react(m, e)} />}{m.user_id === me.id && <Receipt m={m} recips={recips} teamById={teamById} group={cur.kind === 'channel'} />}</div>
                       <div className="msg-actions">
                         {EMOJIS.map((e) => <button key={e} className="icon-btn" title="Reagovať" aria-label={`Reagovať ${e}`} onClick={() => react(m, e)}>{e}</button>)}
                         <button className="icon-btn" title="Odpovedať" aria-label="Odpovedať na správu" onClick={() => startReply(m)}>↩</button>
@@ -682,13 +742,13 @@ export default function Chat() {
             )}
             {editing && (
               <div className="reply-bar">
-                <span className="t"><b>Úprava správy</b><span>{editing.body}</span></span>
+                <span className="t"><b>Úprava správy</b><span>{plainRefs(editing.body)}</span></span>
                 <button className="icon-btn" aria-label="Zrušiť úpravu" onClick={() => { setEditing(null); setText(''); }}>✕</button>
               </div>
             )}
             {replyTo && (
               <div className="reply-bar">
-                <span className="t">Odpoveď pre <b>{teamById[replyTo.user_id]?.name}</b><span>{replyTo.body || (replyTo.voice ? '🎙 Hlasová správa' : replyTo.files?.length ? '📎 Súbor' : '')}</span></span>
+                <span className="t">Odpoveď pre <b>{teamById[replyTo.user_id]?.name}</b><span>{plainRefs(replyTo.body) || (replyTo.voice ? '🎙 Hlasová správa' : replyTo.files?.length ? '📎 Súbor' : '')}</span></span>
                 <button className="icon-btn" aria-label="Zrušiť odpoveď" onClick={() => setReplyTo(null)}>✕</button>
               </div>
             )}
@@ -718,6 +778,15 @@ export default function Chat() {
                     ))}
                   </div>
                 )}
+                {showRef && (
+                  <div className="cmd-menu mention-menu" role="listbox" aria-label="Odkaz na úlohu alebo súbor">
+                    {refItems.map((it, i) => (
+                      <button key={`${it.kind}${it.id}`} role="option" aria-selected={i === ri} className={i === ri ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); pickRef(it); }}>
+                        <span className="ref-ico" aria-hidden="true">{it.kind === 'task' ? '▢' : '📎'}</span><span className="mn"><b>{it.name}</b><span>{it.sub}</span></span>
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {showMenu && (
                   <div className="cmd-menu" role="listbox">
                     <button role="option" aria-selected="true" className="on" onMouseDown={(e) => { e.preventDefault(); applyCmd(); }}>
@@ -726,12 +795,18 @@ export default function Chat() {
                   </div>
                 )}
                 {!editing && parsed.important && <div className="imp-hint">Dôležitá správa: príjemcovia dostanú upozornenie okamžite. <button className="link-btn" onClick={() => setText(parsed.body)}>Zrušiť</button></div>}
-                <textarea ref={ta} onFocus={() => { const el = box.current; if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 300) stick.current = true; [60, 200, 450, 800].forEach((t) => setTimeout(() => { if (stick.current) toBottom(); }, t)); }} value={text} onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setMi(0); if (e.target.value.trim()) sendTyping(); }} onClick={(e) => setCaret(e.target.selectionStart)} onKeyUp={(e) => { if (e.key.startsWith('Arrow') && !showMention) setCaret(e.target.selectionStart); }} placeholder="Napíšte správu…  (@ označí, / príkazy)" rows={1} onPaste={onPaste}
+                <textarea ref={ta} onFocus={() => { const el = box.current; if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 300) stick.current = true; [60, 200, 450, 800].forEach((t) => setTimeout(() => { if (stick.current) toBottom(); }, t)); }} value={text} onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setMi(0); if (e.target.value.trim()) sendTyping(); }} onClick={(e) => setCaret(e.target.selectionStart)} onKeyUp={(e) => { if (e.key.startsWith('Arrow') && !showMention && !showRef) setCaret(e.target.selectionStart); }} placeholder="Napíšte správu…  (@ označí, # odkaz, / príkazy)" rows={1} onPaste={onPaste}
                   onKeyDown={(e) => {
                     if (showMention) {
                       if (e.key === 'ArrowDown') { e.preventDefault(); setMi((mi + 1) % mentionList.length); return; }
                       if (e.key === 'ArrowUp') { e.preventDefault(); setMi((mi + mentionList.length - 1) % mentionList.length); return; }
                       if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pickMention(mentionList[mi] || mentionList[0]); return; }
+                      if (e.key === 'Escape') { e.preventDefault(); setCaret(0); return; }
+                    }
+                    if (showRef) {
+                      if (e.key === 'ArrowDown') { e.preventDefault(); setRi((ri + 1) % refItems.length); return; }
+                      if (e.key === 'ArrowUp') { e.preventDefault(); setRi((ri + refItems.length - 1) % refItems.length); return; }
+                      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pickRef(refItems[ri] || refItems[0]); return; }
                       if (e.key === 'Escape') { e.preventDefault(); setCaret(0); return; }
                     }
                     if (showMenu && (e.key === 'Tab' || e.key === 'Enter')) { e.preventDefault(); applyCmd(); return; }
@@ -754,7 +829,7 @@ export default function Chat() {
             <div className="sheet-react" role="group" aria-label="Reakcia">
               {EMOJIS.map((e) => <button key={e} role="menuitem" className={menu.reactions?.some((r) => r.user_id === me.id && r.emoji === e) ? 'on' : ''} onClick={() => react(menu, e)} aria-label={`Reagovať ${e}`}>{e}</button>)}
             </div>
-            <div className="sheet-msg"><b>{teamById[menu.user_id]?.name}</b><span>{menu.body || (menu.voice ? '🎙 Hlasová správa' : menu.poll ? `📊 ${menu.poll.question}` : '📎 Súbor')}</span></div>
+            <div className="sheet-msg"><b>{teamById[menu.user_id]?.name}</b><span>{plainRefs(menu.body) || (menu.voice ? '🎙 Hlasová správa' : menu.poll ? `📊 ${menu.poll.question}` : '📎 Súbor')}</span></div>
             <button role="menuitem" onClick={() => { startReply(menu); setMenu(null); }}><span className="ic">↩</span>Odpovedať</button>
             {canEdit(menu) && <button role="menuitem" onClick={() => { startEdit(menu); setMenu(null); }}><span className="ic">✎</span>Upraviť<small>do 5 min od odoslania</small></button>}
             {(menu.body || menu.voice?.transcript) && <button role="menuitem" onClick={() => { copyText(menu); setMenu(null); }}><span className="ic">⧉</span>Kopírovať text</button>}

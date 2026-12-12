@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { api, uploadToCloud, fmtSize } from '../api.js';
 import { useApp, useLoad, PageHead, Empty, Modal, Field, fmtDate, confirmAsk } from '../ui.jsx';
 import { ImageViewer } from './Chat.jsx';
+import CloudFileModal, { NEW_KINDS } from '../FileEditor.jsx';
 
 export function QuotaBar({ used, quota }) {
   const pct = quota ? Math.min(100, (used / quota) * 100) : 100;
@@ -17,6 +18,8 @@ export default function Cloud() {
   const [edit, setEdit] = useState(null);
   const [q, setQ] = useState('');
   const [view, setView] = useState(null);
+  const [doc, setDoc] = useState(null);
+  const [creating, setCreating] = useState(null);
   const input = useRef(null);
   if (error) return <p className="error-text">{error}</p>;
   if (!data) return <p className="muted">Načítavam…</p>;
@@ -49,11 +52,20 @@ export default function Cloud() {
   const save = async () => {
     try { await api(`/cloud/files/${edit.id}`, { method: 'PATCH', body: { name: edit.name, folder: edit.folder } }); setEdit(null); reload(); toast('Uložené'); } catch (e) { toast(e.message, 'err'); }
   };
+  const create = async () => {
+    try {
+      const { file } = await api('/cloud/create', { method: 'POST', body: { kind: creating.kind, name: creating.name.trim() || 'Nový dokument', folder: folder && folder !== '__none' ? folder : '' } });
+      setCreating(null); reload(); setDoc({ id: file.id });
+    } catch (e) { toast(e.message, 'err'); }
+  };
+  const openFile = (f) => (isImg(f) ? setView(f) : kindOk(f) ? setDoc({ id: f.id }) : window.open(`/api/cloud/files/${f.id}`, '_blank', 'noopener'));
+  const kindOk = (f) => /\.(txt|md|log|json|xml|ini|ya?ml|srt|csv|xlsx|docx|pdf)$/i.test(f.name);
   const isImg = (f) => /^image\/(png|jpe?g|gif|webp)$/.test(f.mime || '');
 
   return (
     <>
       <PageHead title="Môj cloud" sub="Vaše súkromné úložisko. Súbory, ktoré pošlete v chate, sa ukladajú sem do priečinka Chat.">
+        <button className="btn ghost" onClick={() => setCreating({ kind: 'docx', name: '' })}>Nový dokument</button>
         <button className="btn" onClick={() => input.current.click()}>Nahrať súbory</button>
         <input ref={input} type="file" multiple hidden onChange={(e) => { upload(e.target.files); e.target.value = ''; }} />
       </PageHead>
@@ -86,9 +98,9 @@ export default function Cloud() {
         <div className="cloud-cards">
           {files.map((f) => (
             <div className="cloud-card" key={f.id}>
-              <button className="cc-main" onClick={() => (isImg(f) ? setView(f) : window.open(`/api/cloud/files/${f.id}`, '_blank', 'noopener'))}>
+              <button className="cc-main" onClick={() => openFile(f)}>
                 {isImg(f) ? <img className="thumb" src={`/api/cloud/files/${f.id}`} alt="" loading="lazy" /> : <span className={`ico ${f.mime === 'application/pdf' ? 'pdf' : ''}`}>{(f.name.split('.').pop() || '').slice(0, 4).toUpperCase()}</span>}
-                <span className="cc-t"><b>{f.name}</b><small>{fmtSize(f.size)} · {fmtDate(f.created_at)}{f.folder ? ` · ${f.folder}` : ''}</small></span>
+                <span className="cc-t"><b>{f.name}</b><small>{fmtSize(f.size)} · {fmtDate(f.created_at)}{f.folder ? ` · ${f.folder}` : ''}{f.ver > 1 ? ` · v${f.ver}` : ''}{f.shared ? ' · zdieľané' : ''}</small></span>
               </button>
               <div className="cc-actions">
                 <a className="btn ghost small" href={`/api/cloud/files/${f.id}?download=1`}>Stiahnuť</a>
@@ -105,7 +117,7 @@ export default function Cloud() {
               <tr key={f.id}>
                 <td><div className="row" style={{ flexWrap: 'nowrap', gap: 10 }}>
                   {isImg(f) ? <button className="img-btn" onClick={() => setView(f)} aria-label={`Zobraziť ${f.name}`}><img className="thumb" src={`/api/cloud/files/${f.id}`} alt="" loading="lazy" /></button> : <span className="file-card" style={{ padding: 0, border: 0, background: 'none' }}><span className={`ico ${f.mime === 'application/pdf' ? 'pdf' : ''}`} style={{ height: 40 }}>{(f.name.split('.').pop() || '').slice(0, 4).toUpperCase()}</span></span>}
-                  {isImg(f) ? <button className="link-btn" onClick={() => setView(f)}><b>{f.name}</b></button> : <a href={`/api/cloud/files/${f.id}`} target="_blank" rel="noreferrer"><b>{f.name}</b></a>}</div></td>
+                  <button className="link-btn" onClick={() => openFile(f)}><b>{f.name}</b></button></div></td>
                 <td>{f.folder || <span className="muted">–</span>}</td>
                 <td className="num">{fmtSize(f.size)}</td>
                 <td>{fmtDate(f.created_at)}</td>
@@ -119,6 +131,23 @@ export default function Cloud() {
           </table>
         </div>
       </>)}
+      {data.shared?.length > 0 && (
+        <section className="panel" style={{ marginTop: 16 }}>
+          <h3 style={{ marginTop: 0 }}>Zdieľané so mnou</h3>
+          <ul className="list">
+            {data.shared.map((f) => (
+              <li key={f.id}><button className="link-btn" onClick={() => setDoc({ id: f.id })}><b>{f.name}</b></button> <span className="muted">{f.owner_name} · v{f.ver} · {fmtSize(f.size)}</span></li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {doc && <CloudFileModal id={doc.id} onClose={() => setDoc(null)} onChanged={reload} />}
+      {creating && (
+        <Modal title="Nový dokument" onClose={() => setCreating(null)} footer={<><button className="btn ghost" onClick={() => setCreating(null)}>Zrušiť</button><button className="btn" onClick={create}>Vytvoriť</button></>}>
+          <Field label="Typ"><select value={creating.kind} onChange={(e) => setCreating({ ...creating, kind: e.target.value })}>{NEW_KINDS.map((k) => <option key={k.kind} value={k.kind}>{k.label}</option>)}</select></Field>
+          <Field label="Názov"><input type="text" value={creating.name} onChange={(e) => setCreating({ ...creating, name: e.target.value })} placeholder="Napr. Zápis z porady" autoFocus /></Field>
+        </Modal>
+      )}
       {view && <ImageViewer f={view} onClose={() => setView(null)} />}
 
       {edit && (

@@ -318,6 +318,23 @@ sqlite.exec(`CREATE TABLE IF NOT EXISTS cloud_files (
   created_at TEXT NOT NULL
 )`);
 sqlite.exec('CREATE INDEX IF NOT EXISTS ix_cloud_user ON cloud_files(user_id)');
+// verzie súborov (cloud_files.stored/size/mime vždy ukazujú na poslednú verziu) a editori
+sqlite.exec(`CREATE TABLE IF NOT EXISTS cloud_versions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  file_id INTEGER NOT NULL,
+  n INTEGER NOT NULL,
+  stored TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  mime TEXT,
+  note TEXT NOT NULL DEFAULT '',
+  source TEXT,
+  user_id INTEGER,
+  created_at TEXT NOT NULL
+)`);
+sqlite.exec('CREATE UNIQUE INDEX IF NOT EXISTS ix_cloud_ver ON cloud_versions(file_id, n)');
+sqlite.exec('CREATE TABLE IF NOT EXISTS cloud_editors (file_id INTEGER NOT NULL, user_id INTEGER NOT NULL, PRIMARY KEY (file_id, user_id))');
+sqlite.exec(`INSERT INTO cloud_versions (file_id, n, stored, size, mime, user_id, created_at)
+  SELECT id, 1, stored, size, mime, user_id, created_at FROM cloud_files WHERE id NOT IN (SELECT file_id FROM cloud_versions)`);
 sqlite.exec(`CREATE TABLE IF NOT EXISTS push_subscriptions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL,

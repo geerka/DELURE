@@ -12,6 +12,7 @@ import {
   initAuth, login, authMiddleware, need, isAdmin, publicUser, hashPassword,
   COOKIE, DEPTS, PERMISSIONS, defaultPerms,
 } from './auth.js';
+import { mountCloudFiles, deleteCloudVersions } from './cloudfiles.js';
 import { seedDefaults, seedDemo } from './seed.js';
 import { startDigest, sendTest, sendImmediate, appUrl, vapidPublicKey, emailMode, digestMinutes, CATEGORIES, categoryOf, prefFor } from './notify.js';
 
@@ -137,6 +138,28 @@ const TASK_SQL = `SELECT t.*,
   FROM tasks t`;
 const taskOut = (t) => ({ ...t, labels: jp(t.labels, []), checklist: jp(t.checklist, []), confidential: !!t.confidential });
 const canSeeTask = (u, t) => !t.confidential || isAdmin(u) || t.creator_id === u.id || t.assignee_id === u.id;
+
+// odkazy v chate: [[task:12|Názov]] a [[file:34|nazov.pdf]] (názov sa vždy znovu načíta z databázy)
+const refName = (s) => String(s || '').replace(/[\[\]|\n\r]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+const hasRefs = (text) => /\[\[(task|file|cloud):\d+[|@]/.test(text);
+function cleanRefs(user, text) {
+  return String(text).replace(/\[\[(task|file|cloud):(\d+)(?:@(\d+))?\|[^\]]*\]\]/g, (all0, kind, id, ver) => {
+    if (kind === 'cloud') {
+      const f = get('SELECT * FROM cloud_files WHERE id = ?', [id]);
+      if (!f || !(f.user_id === user.id || get('SELECT 1 AS x FROM cloud_editors WHERE file_id = ? AND user_id = ?', [f.id, user.id]))) return '';
+      const v = ver && get('SELECT n FROM cloud_versions WHERE file_id = ? AND n = ?', [f.id, ver]);
+      return `[[cloud:${f.id}${v ? `@${v.n}` : ''}|${refName(f.name)}]]`;
+    }
+    if (kind === 'task') {
+      const t = get('SELECT * FROM tasks WHERE id = ?', [id]);
+      return t && !t.confidential && canSeeTask(user, t) ? `[[task:${t.id}|${refName(t.title)}]]` : '';
+    }
+    const f = get("SELECT * FROM files WHERE id = ? AND kind = 'task'", [id]);
+    const t = f && get('SELECT * FROM tasks WHERE id = ?', [f.ref_id]);
+    return t && !t.confidential && canSeeTask(user, t) ? `[[file:${f.id}|${refName(f.name)}]]` : '';
+  });
+}
+const stripRefs = (text) => String(text || '').replace(/\[\[(?:task|file|cloud):\d+(?:@\d+)?\|([^\]]*)\]\]/g, (a, n) => `#${n}`);
 const nextPos = (status) => (get('SELECT COALESCE(MAX(position), 0) + 1 AS p FROM tasks WHERE status = ?', [status]).p);
 const otherDept = (d) => (d === 'technik' ? 'administrativa' : 'technik');
 
@@ -175,7 +198,7 @@ function saveFile(kind, refId, f, user) {
 const MAX_UPLOAD_MB = Number(process.env.MAX_UPLOAD_MB) || 500;
 const defaultQuotaMb = () => num(getSetting('default_quota_mb'), 2048);
 const quotaMbOf = (row) => (row.quota_mb == null ? defaultQuotaMb() : row.quota_mb);
-const usedBytes = (uid) => get('SELECT COALESCE(SUM(size), 0) AS s FROM cloud_files WHERE user_id = ?', [uid]).s;
+const usedBytes = (uid) => get('SELECT COALESCE(SUM(v.size), 0) AS s FROM cloud_versions v JOIN cloud_files f ON f.id = v.file_id WHERE f.user_id = ?', [uid]).s;
 const cleanName = (s) => String(s || 'súbor').replace(/[\\/\u0000-\u001f<>:"|?*]/g, '_').trim().slice(0, 200) || 'súbor';
 const cleanFolder = (s) => String(s || '').replace(/[\\/\u0000-\u001f<>:"|?*]/g, '_').trim().slice(0, 60);
 
@@ -277,7 +300,7 @@ app.get('/api/users', need('manageUsers'), (req, res) => {
   const rows = all('SELECT * FROM users ORDER BY active DESC, name');
   res.json({
     users: rows.map((r) => ({ ...publicUser(r), quotaMb: quotaMbOf(r), quotaCustom: r.quota_mb != null, usedBytes: usedBytes(r.id) })),
-    defaultQuotaMb: defaultQuotaMb(), totalBytes: get('SELECT COALESCE(SUM(size), 0) AS s FROM cloud_files').s,
+    defaultQuotaMb: defaultQuotaMb(), totalBytes: get('SELECT COALESCE(SUM(size), 0) AS s FROM cloud_versions').s,
   });
 });
 app.post('/api/users', need('manageUsers'), (req, res) => {
@@ -478,7 +501,8 @@ const cloudInfo = (uid) => {
   return { quota: quotaMbOf(row) * 1048576, used: usedBytes(uid), maxFile: MAX_UPLOAD_MB * 1048576 };
 };
 app.get('/api/cloud', (req, res) => {
-  res.json({ ...cloudInfo(req.user.id), files: all('SELECT id, name, mime, size, folder, created_at FROM cloud_files WHERE user_id = ? ORDER BY id DESC', [req.user.id]) });
+  res.json({ ...cloudInfo(req.user.id), files: all('SELECT id, name, mime, size, folder, created_at, (SELECT COUNT(*) FROM cloud_editors e WHERE e.file_id = cloud_files.id) AS shared, (SELECT MAX(n) FROM cloud_versions v WHERE v.file_id = cloud_files.id) AS ver FROM cloud_files WHERE user_id = ? ORDER BY id DESC', [req.user.id]),
+    shared: all('SELECT f.id, f.name, f.mime, f.size, f.created_at, u.name AS owner_name, (SELECT MAX(n) FROM cloud_versions v WHERE v.file_id = f.id) AS ver FROM cloud_files f JOIN cloud_editors e ON e.file_id = f.id JOIN users u ON u.id = f.user_id WHERE e.user_id = ? ORDER BY f.id DESC', [req.user.id]) });
 });
 app.post('/api/cloud/upload', async (req, res) => {
   const name = cleanName(req.query.name);
@@ -513,11 +537,20 @@ app.post('/api/cloud/upload', async (req, res) => {
     const ext = path.extname(name).slice(1).toLowerCase();
     mime = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf' }[ext] || mime;
   }
-  const r = run('INSERT INTO cloud_files (user_id, name, mime, size, stored, folder, created_at) VALUES (?,?,?,?,?,?,?)', [req.user.id, name, mime, size, stored, folder, now()]);
+  const r = tx(() => {
+    const fid = run('INSERT INTO cloud_files (user_id, name, mime, size, stored, folder, created_at) VALUES (?,?,?,?,?,?,?)', [req.user.id, name, mime, size, stored, folder, now()]).id;
+    run('INSERT INTO cloud_versions (file_id, n, stored, size, mime, note, user_id, created_at) VALUES (?,?,?,?,?,?,?,?)', [fid, 1, stored, size, mime, 'Nahraté', req.user.id, now()]);
+    return { id: fid };
+  });
   res.json({ file: get('SELECT id, name, mime, size, folder, created_at FROM cloud_files WHERE id = ?', [r.id]), ...cloudInfo(req.user.id) });
 });
 function canOpenCloudFile(u, f) {
   if (f.user_id === u.id || u.role === 'superadmin') return true;
+  if (get('SELECT 1 AS x FROM cloud_editors WHERE file_id = ? AND user_id = ?', [f.id, u.id])) return true;
+  for (const m of all("SELECT channel_id FROM messages WHERE deleted = 0 AND (body LIKE ? OR body LIKE ?)", [`%[[cloud:${f.id}|%`, `%[[cloud:${f.id}@%`])) {
+    const c = get('SELECT * FROM channels WHERE id = ?', [m.channel_id]);
+    if (c && channelVisible(u, c)) return true;
+  }
   for (const m of all('SELECT m.channel_id FROM messages m, json_each(m.attachments) j WHERE j.value = ?', [f.id])) {
     const c = get('SELECT * FROM channels WHERE id = ?', [m.channel_id]);
     if (c && channelVisible(u, c)) return true;
@@ -531,7 +564,9 @@ app.get('/api/cloud/files/:id', (req, res) => {
   res.setHeader('Content-Type', f.mime || 'application/octet-stream');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Disposition', `${inline && req.query.download !== '1' ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name)}`);
-  res.sendFile(path.join(FILES_DIR, f.stored));
+  const ver = req.query.v ? get('SELECT * FROM cloud_versions WHERE file_id = ? AND n = ?', [f.id, Number(req.query.v)]) : null;
+  if (ver) res.setHeader('Content-Type', ver.mime || f.mime || 'application/octet-stream');
+  res.sendFile(path.join(FILES_DIR, ver ? ver.stored : f.stored));
 });
 app.patch('/api/cloud/files/:id', (req, res) => {
   const f = get('SELECT * FROM cloud_files WHERE id = ? AND user_id = ?', [req.params.id, req.user.id]);
@@ -545,6 +580,7 @@ app.delete('/api/cloud/files/:id', (req, res) => {
   const f = get('SELECT * FROM cloud_files WHERE id = ?', [req.params.id]);
   if (!f || (f.user_id !== req.user.id && req.user.role !== 'superadmin')) return bad(res, 'Súbor neexistuje.', 404);
   fs.rmSync(path.join(FILES_DIR, f.stored), { force: true });
+  deleteCloudVersions(f.id);
   run('DELETE FROM cloud_files WHERE id = ?', [f.id]);
   logActivity(req.user, 'Zmazaný súbor z cloudu', f.name);
   res.json({ ok: true, ...cloudInfo(req.user.id) });
@@ -556,6 +592,19 @@ app.put('/api/cloud/default-quota', (req, res) => {
   setSetting('default_quota_mb', String(Math.round(gb * 1024)));
   logActivity(req.user, 'Predvolený limit cloudu', `${gb} GB`);
   res.json({ ok: true });
+});
+
+mountCloudFiles(app, { bad, cleanName, cleanFolder, cloudInfo, canOpenCloudFile });
+
+// ───────── hľadanie odkazov do chatu (úlohy a ich prílohy) ─────────
+app.get('/api/refs', (req, res) => {
+  const q = String(req.query.q || '').trim().toLowerCase();
+  const like = `%${q.replace(/[%_\\]/g, '')}%`;
+  const tasks = all("SELECT id, title, status FROM tasks WHERE confidential = 0 AND LOWER(title) LIKE ? ORDER BY (status = 'done'), updated_at DESC LIMIT 6", [like]);
+  const files = all("SELECT f.id, f.name, f.ref_id AS task_id, t.title AS task_title FROM files f JOIN tasks t ON t.id = f.ref_id WHERE f.kind = 'task' AND t.confidential = 0 AND LOWER(f.name) LIKE ? ORDER BY f.id DESC LIMIT 6", [like]);
+  const cloud = all(`SELECT f.id, f.name, f.user_id, (SELECT MAX(n) FROM cloud_versions v WHERE v.file_id = f.id) AS n FROM cloud_files f
+    WHERE LOWER(f.name) LIKE ? AND (f.user_id = ? OR f.id IN (SELECT file_id FROM cloud_editors WHERE user_id = ?)) ORDER BY f.id DESC LIMIT 6`, [like, req.user.id, req.user.id]);
+  res.json({ tasks, files, cloud });
 });
 
 // ───────────────────────── súbory ─────────────────────────
@@ -747,7 +796,7 @@ app.get('/api/channels', (req, res) => {
       peer = get('SELECT user_id FROM channel_members WHERE channel_id = ? AND user_id != ?', [c.id, req.user.id])?.user_id;
       name = get('SELECT name FROM users WHERE id = ?', [peer])?.name || 'Priamy rozhovor';
     }
-    out.push({ id: c.id, name, kind: c.kind, depts: jp(c.depts, []), peer, unread, last: last ? { body: last.deleted ? 'správa bola zmazaná' : last.body || (last.audio_secs != null ? '🎙 Hlasová správa' : get('SELECT question FROM polls WHERE message_id = ?', [last.id]) ? `📊 ${get('SELECT question FROM polls WHERE message_id = ?', [last.id]).question}` : '📎 Súbor'), user_name: last.user_name, created_at: last.created_at } : null });
+    out.push({ id: c.id, name, kind: c.kind, depts: jp(c.depts, []), peer, unread, last: last ? { body: last.deleted ? 'správa bola zmazaná' : stripRefs(last.body) || (last.audio_secs != null ? '🎙 Hlasová správa' : get('SELECT question FROM polls WHERE message_id = ?', [last.id]) ? `📊 ${get('SELECT question FROM polls WHERE message_id = ?', [last.id]).question}` : '📎 Súbor'), user_name: last.user_name, created_at: last.created_at } : null });
   }
   res.json({ channels: out });
 });
@@ -984,7 +1033,7 @@ app.patch('/api/channels/:id/messages/:mid', (req, res) => {
   if (m.user_id !== req.user.id) return bad(res, 'Upraviť môžete len vlastnú správu.', 403);
   if (m.audio_secs != null) return bad(res, 'Hlasovú správu sa upraviť nedá.');
   if (Date.now() - new Date(m.created_at).getTime() > 5 * 60 * 1000) return bad(res, 'Správu je možné upraviť len do 5 minút od odoslania.', 403);
-  const body = String(req.body.body || '').trim().slice(0, 4000);
+  const body = cleanRefs(req.user, String(req.body.body || '').trim()).trim().slice(0, 4000);
   if (!body && !jp(m.attachments, []).length) return bad(res, 'Správa nemôže byť prázdna.');
   if (body !== m.body) run('UPDATE messages SET body = ?, edited_at = ?, body_orig = NULL WHERE id = ?', [body, now(), m.id]);
   res.json({ message: expandAttachments([get('SELECT * FROM messages WHERE id = ?', [m.id])])[0] });
@@ -1009,7 +1058,9 @@ app.post('/api/channels/:id/messages', async (req, res) => {
   if (!c || !channelVisible(req.user, c)) return bad(res, 'Kanál neexistuje.', 404);
   let body = String(req.body.body || '').trim();
   let bodyOrig = null;
-  if (body && get('SELECT autocorrect FROM users WHERE id = ?', [req.user.id])?.autocorrect) {
+  const withRefs = hasRefs(body);
+  if (withRefs) body = cleanRefs(req.user, body).trim();
+  if (body && !withRefs && get('SELECT autocorrect FROM users WHERE id = ?', [req.user.id])?.autocorrect) {
     const fixed = await correctText(body);
     if (fixed) { bodyOrig = body; body = fixed; }
   }
@@ -1020,13 +1071,13 @@ app.post('/api/channels/:id/messages', async (req, res) => {
   const replyTo = req.body.reply_to ? get('SELECT id FROM messages WHERE id = ? AND channel_id = ?', [Number(req.body.reply_to), c.id])?.id || null : null;
   const r = run('INSERT INTO messages (channel_id, user_id, body, attachments, important, reply_to, body_orig, created_at) VALUES (?,?,?,?,?,?,?,?)', [c.id, req.user.id, body.slice(0, 4000), JSON.stringify(att), important, replyTo, bodyOrig, now()]);
   run('INSERT INTO channel_reads (channel_id, user_id, last_read) VALUES (?,?,?) ON CONFLICT(channel_id, user_id) DO UPDATE SET last_read = excluded.last_read', [c.id, req.user.id, r.id]);
-  if (important) sendImportant(c, req.user, { id: r.id, body });
+  if (important) sendImportant(c, req.user, { id: r.id, body: stripRefs(body) });
   if (c.kind === 'dm' && !important) {
     const peer = get('SELECT user_id FROM channel_members WHERE channel_id = ? AND user_id != ?', [c.id, req.user.id])?.user_id;
-    if (peer) notifyDm(peer, req.user.name, c.id, body || '📎 Súbor');
+    if (peer) notifyDm(peer, req.user.name, c.id, stripRefs(body) || '📎 Súbor');
   }
   notify(mentions(body).filter((id) => { const u = get('SELECT * FROM users WHERE id = ?', [id]); return u && channelVisible(publicUser(u), c); }),
-    `${req.user.name} vás spomenul${c.kind === 'channel' ? ` v #${c.name}` : ''}: ${clip(body || '📎 Súbor')}`, `#/chat?ch=${c.id}&m=${r.id}`, null, req.user.id);
+    `${req.user.name} vás spomenul${c.kind === 'channel' ? ` v #${c.name}` : ''}: ${clip(stripRefs(body) || '📎 Súbor')}`, `#/chat?ch=${c.id}&m=${r.id}`, null, req.user.id);
   res.json({ message: expandAttachments([get('SELECT * FROM messages WHERE id = ?', [r.id])])[0] });
 });
 
